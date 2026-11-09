@@ -3,6 +3,7 @@ import { Midi } from '@tonejs/midi';
 import { PIANO_KEYS_CONFIG, DRUM_KEYS_CONFIG, DRUM_SOUND_MAP, DRUM_PRIMARY_MIDI_MAP } from '../constants';
 import { TempoEvent, TimeSignatureInfo } from '../types';
 import { guessKeySignature } from '../midiParser';
+import { WebAudioBackingPlayer, ensureAudioContextWarm } from '../playbackSync';
 import { preloadAudioUrl, isAudioCached, downloadAndCacheAudio, getFromAudioCache, getDynamicFromVelocity, getDynamicTextColor } from '../utils';
 
 // Constants for editing
@@ -231,6 +232,9 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
     const audioContextRef = useRef<AudioContext | null>(null);
     const masterGainRef = useRef<GainNode | null>(null);
+    const backingGainRef = useRef<GainNode | null>(null);
+    const backingAudioBufferRef = useRef<AudioBuffer | null>(null);
+    const webAudioBackingPlayerRef = useRef<WebAudioBackingPlayer>(new WebAudioBackingPlayer());
     const bufferCacheRef = useRef<Map<number, AudioBuffer>>(new Map());
     const activeAudioSources = useRef<Map<string, { source: AudioBufferSourceNode, gain: GainNode }>>(new Map());
 
@@ -489,6 +493,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     }, [getAudioBuffer]);
 
     const safePauseBackingTrack = useCallback(async () => {
+        webAudioBackingPlayerRef.current.stop();
         if (backingTrackRef.current) {
             if (audioPlayPromiseRef.current) {
                 try { await audioPlayPromiseRef.current; } catch (e) { }
@@ -573,6 +578,11 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                 metronomeGainRef.current = audioContextRef.current.createGain();
                 metronomeGainRef.current.connect(audioContextRef.current.destination);
                 metronomeGainRef.current.gain.value = metronomeVolume;
+
+                backingGainRef.current = audioContextRef.current.createGain();
+                backingGainRef.current.connect(audioContextRef.current.destination);
+                backingGainRef.current.gain.value = backingTrackVolume;
+                ensureAudioContextWarm(audioContextRef.current);
             }
         };
         initAudio();
@@ -646,18 +656,51 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         loadMidi();
 
         return () => {
-            stopPlayback();
-            if (backingTrackUrl && backingTrackUrl.startsWith('blob:')) URL.revokeObjectURL(backingTrackUrl);
+            webAudioBackingPlayerRef.current.stop();
             if (audioContextRef.current) {
                 audioContextRef.current.close().catch(() => {});
                 audioContextRef.current = null;
                 masterGainRef.current = null;
                 metronomeGainRef.current = null;
+                backingGainRef.current = null;
             }
         };
-    }, [initialMidiFile, setEditorState, getAudioBuffer, instrumentMode, backingTrackUrl, stopPlayback]);
+    }, [initialMidiFile, setEditorState, getAudioBuffer, instrumentMode]);
+
+    // Decode local/cached MP3 backing track into AudioBuffer for zero-latency WebAudio playback in MidiEditor
+    useEffect(() => {
+        let cancelled = false;
+        const decodeEditorBacking = async () => {
+            if (!backingTrackUrl || backingType === 'none' || getYoutubeId(backingTrackUrl)) {
+                backingAudioBufferRef.current = null;
+                webAudioBackingPlayerRef.current.stop();
+                return;
+            }
+            if (!audioContextRef.current) return;
+            try {
+                const resp = await fetch(backingTrackUrl);
+                if (!resp.ok) throw new Error("fetch failed");
+                const ab = await resp.arrayBuffer();
+                const decoded = await audioContextRef.current.decodeAudioData(ab);
+                if (!cancelled) {
+                    backingAudioBufferRef.current = decoded;
+                }
+            } catch {
+                if (!cancelled) {
+                    backingAudioBufferRef.current = null;
+                }
+            }
+        };
+        void decodeEditorBacking();
+        return () => {
+            cancelled = true;
+        };
+    }, [backingTrackUrl, backingType]);
 
     useEffect(() => {
+        if (backingGainRef.current) {
+            backingGainRef.current.gain.value = backingTrackVolume;
+        }
         if (backingTrackRef.current) {
             backingTrackRef.current.volume = backingTrackVolume;
         }
@@ -947,7 +990,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                 break;
             }
         }
-        const playbackStartAudioTime = audioCtx.currentTime;
+        ensureAudioContextWarm(audioCtx);
         const playbackStartMs = ticksToMs(cursorTick);
 
         lastVisualBeatTimeRef.current = -1;
@@ -963,8 +1006,6 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             }
         }
 
-        // Sync the last processed state to prevent immediate re-sync in the animation loop
-        // which could cause the first few milliseconds of notes to be skipped due to frame delay.
         if (editorState) {
             lastProcessedEditorStateRef.current = editorState;
         }
@@ -975,30 +1016,44 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         }
 
         const isReady = backingType === 'online' || isTrackDownloaded;
+        let usedWebAudioBacking = false;
         if (backingTrackUrl && isReady && (backingType === 'mp3' || backingType === 'online')) {
             const defaultOffsetMs = backingTrackOffset - 0;
             const userOffsetMs = userAudioSyncOffset;
-            const totalOffsetMs = defaultOffsetMs + userOffsetMs;
-            const midiStartMs = ticksToMs(cursorTick);
+            // Physical user offset is wall-clock ms and scales by playbackSpeed in track time
+            const effectiveAudioMs = playbackStartMs + defaultOffsetMs + (userOffsetMs * playbackSpeed);
 
             let audioStartTime = 0;
             let startDelayMs = 0;
 
-            if (totalOffsetMs < 0) {
-                const absDelayMs = Math.abs(totalOffsetMs);
-                if (midiStartMs < absDelayMs) {
-                    audioStartTime = 0;
-                    startDelayMs = (absDelayMs - midiStartMs);
-                } else {
-                    audioStartTime = (midiStartMs - absDelayMs) / 1000;
-                    startDelayMs = 0;
-                }
+            if (effectiveAudioMs < 0) {
+                audioStartTime = 0;
+                startDelayMs = -effectiveAudioMs;
             } else {
-                audioStartTime = (midiStartMs + totalOffsetMs) / 1000;
+                audioStartTime = effectiveAudioMs / 1000;
                 startDelayMs = 0;
             }
+            const effectiveDelayWallSec = (startDelayMs / playbackSpeed) / 1000;
 
-            if (backingType === 'mp3' && backingTrackRef.current) {
+            const videoId = backingType === 'online' ? getYoutubeId(backingTrackUrl) : null;
+            const isYoutube = !!videoId;
+
+            if (!isYoutube && backingAudioBufferRef.current && backingGainRef.current) {
+                if (backingTrackRef.current && !backingTrackRef.current.paused) {
+                    try { backingTrackRef.current.pause(); } catch {}
+                }
+                backingGainRef.current.gain.value = backingTrackVolume;
+                webAudioBackingPlayerRef.current.play(
+                    audioCtx,
+                    backingGainRef.current,
+                    backingAudioBufferRef.current,
+                    audioStartTime,
+                    effectiveDelayWallSec,
+                    playbackSpeed,
+                    userOffsetMs / 1000,
+                );
+                usedWebAudioBacking = true;
+            } else if (backingType === 'mp3' && backingTrackRef.current) {
                 const audio = backingTrackRef.current;
                 await safePauseBackingTrack();
                 audio.volume = backingTrackVolume;
@@ -1023,41 +1078,38 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                     }, startDelayMs / playbackSpeed);
                 }
             } else if (backingType === 'online') {
-                const videoId = getYoutubeId(backingTrackUrl);
-                const isYoutube = !!videoId;
                 if (isYoutube) {
                     if (!youtubePlayerRef.current || typeof youtubePlayerRef.current.playVideo !== 'function') {
                         setBackingTrackError("Failed to load YouTube MP3 audio.");
                     } else {
-                    if (startDelayMs === 0) {
-                        if (typeof youtubePlayerRef.current.seekTo === 'function') {
-                            try {
-                                const curYt = typeof youtubePlayerRef.current.getCurrentTime === 'function' ? youtubePlayerRef.current.getCurrentTime() : -1;
-                                if (Math.abs(curYt - audioStartTime) > 0.25) {
-                                    youtubePlayerRef.current.seekTo(audioStartTime, true);
-                                }
-                            } catch (e) { console.warn("YouTube seek failed", e); }
-                        }
-                        safePlayYoutube();
-                    } else {
-                        safePauseYoutube();
-                        try {
-                            youtubePlayerRef.current.seekTo(0, true);
-                        } catch (e) {}
-                        midiAudioStartTimeoutRef.current = setTimeout(() => {
-                            if (isPlayingRef.current) {
-                                if (typeof youtubePlayerRef.current.seekTo === 'function') {
-                                    try {
-                                        youtubePlayerRef.current.seekTo(0, true);
-                                    } catch (e) { console.warn("YouTube seek failed", e); }
-                                }
-                                safePlayYoutube();
+                        if (startDelayMs === 0) {
+                            if (typeof youtubePlayerRef.current.seekTo === 'function') {
+                                try {
+                                    const curYt = typeof youtubePlayerRef.current.getCurrentTime === 'function' ? youtubePlayerRef.current.getCurrentTime() : -1;
+                                    if (Math.abs(curYt - audioStartTime) > 0.05) {
+                                        youtubePlayerRef.current.seekTo(audioStartTime, true);
+                                    }
+                                } catch (e) { console.warn("YouTube seek failed", e); }
                             }
-                        }, startDelayMs / playbackSpeed);
-                    }
+                            safePlayYoutube();
+                        } else {
+                            safePauseYoutube();
+                            try {
+                                youtubePlayerRef.current.seekTo(0, true);
+                            } catch (e) {}
+                            midiAudioStartTimeoutRef.current = setTimeout(() => {
+                                if (isPlayingRef.current) {
+                                    if (typeof youtubePlayerRef.current.seekTo === 'function') {
+                                        try {
+                                            youtubePlayerRef.current.seekTo(0, true);
+                                        } catch (e) { console.warn("YouTube seek failed", e); }
+                                    }
+                                    safePlayYoutube();
+                                }
+                            }, startDelayMs / playbackSpeed);
+                        }
                     }
                 } else {
-                    // Fallback for non-youtube online links (using audio element)
                     const audio = backingTrackRef.current;
                     if (audio) {
                         await safePauseBackingTrack();
@@ -1088,7 +1140,11 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             }
         }
 
+        // Capture playbackStartAudioTime and animationStartTime together AFTER any async audio setup
+        // so opening notes at 0:00 and middle-of-MIDI notes share the exact same anchor timeline.
+        const playbackStartAudioTime = audioCtx.currentTime;
         const animationStartTime = performance.now();
+        void usedWebAudioBacking;
         const totalDurationTicks = Math.max(...editorState.notes.map(n => n.ticks + n.durationTicks), 0);
 
         const animate = () => {
@@ -1291,7 +1347,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             if (gridX > totalHeight) return; // Ruler click
             const index = Math.floor(gridX / effectiveRowHeight);
             midi = keysConfig[index]?.midiNote ?? -1;
-            tick = snapTick(pxToTick(absoluteY));
+            tick = snapTick(Math.max(0, pxToTick(totalWidth - absoluteY)));
             selectStartX = gridX;
             selectStartY = absoluteY;
         } else {
@@ -1392,16 +1448,30 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         if (editingTempoIndex !== null) return;
         e.stopPropagation();
         handleMouseDownShared(() => {
-            const laneEl = e.currentTarget as HTMLDivElement;
-            const rect = laneEl.getBoundingClientRect();
-            const x = (e.clientX - rect.left) / zoomScale;
-            const tick = pxToTick(x + (gridContainerRef.current?.scrollLeft || 0));
             if (index !== undefined) {
                 setDragInfo({ type: 'tempo', tempoIndex: index, initialBpm: editorState?.tempos[index].bpm, startX: e.clientX, startY: e.clientY });
-            } else {
-                const y = (e.clientY - rect.top) / zoomScale;
-                const bpm = 500 - (y / laneEl.clientHeight) * 480;
-                setEditorState(prev => ({ ...prev, tempos: [...prev.tempos, { ticks: snapTick(tick), bpm: Math.round(Math.max(20, bpm)) }].sort((a, b) => a.ticks - b.ticks) }));
+            } else if (gridContainerRef.current) {
+                const scrollContainer = gridContainerRef.current;
+                const containerRect = scrollContainer.getBoundingClientRect();
+                if (isVertical) {
+                    const x = (e.clientX - containerRect.left) / zoomScale + scrollContainer.scrollLeft;
+                    const y = (e.clientY - containerRect.top) / zoomScale + scrollContainer.scrollTop;
+                    const tick = snapTick(Math.max(0, pxToTick(totalWidth - y)));
+                    const bpm = Math.round(Math.max(20, Math.min(500, 20 + (x / totalHeight) * 480)));
+                    setEditorState(prev => {
+                        if (!prev) return prev;
+                        return { ...prev, tempos: [...prev.tempos, { ticks: tick, bpm }].sort((a, b) => a.ticks - b.ticks) };
+                    });
+                } else {
+                    const x = (e.clientX - containerRect.left) / zoomScale + scrollContainer.scrollLeft;
+                    const y = (e.clientY - containerRect.top) / zoomScale + scrollContainer.scrollTop - RULER_HEIGHT;
+                    const tick = snapTick(Math.max(0, pxToTick(x)));
+                    const bpm = Math.round(Math.max(20, Math.min(500, 500 - (y / totalHeight) * 480)));
+                    setEditorState(prev => {
+                        if (!prev) return prev;
+                        return { ...prev, tempos: [...prev.tempos, { ticks: tick, bpm }].sort((a, b) => a.ticks - b.ticks) };
+                    });
+                }
             }
         });
     };
@@ -1464,20 +1534,31 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                         })
                     }), true);
                 } else if (dragInfo.type === 'tempo' && dragInfo.tempoIndex !== undefined) {
-                    const dy = (e.clientY - dragInfo.startY) / zoomScale;
-                    const bpmDelta = (dy / (gridContainerRef.current?.clientHeight ?? totalHeight)) * 480;
-                    setEditorState(prev => {
-                        const newTempos = [...prev.tempos];
-                        const rawNewBpm = Math.max(20, Math.min(500, dragInfo.initialBpm! - bpmDelta));
-                        const newBpm = Math.round(rawNewBpm * 4) / 4;
-                        newTempos[dragInfo.tempoIndex!].bpm = newBpm;
-                        return { ...prev, tempos: newTempos };
-                    }, true);
-                } else if (dragInfo.type === 'velocity' && dragInfo.noteId) {
-                    const currentTotalH = gridContainerRef.current?.clientHeight ?? totalHeight;
                     if (isVertical) {
                         const dx = (e.clientX - dragInfo.startX) / zoomScale;
-                        const velDelta = dx / currentTotalH;
+                        const bpmDelta = (dx / totalHeight) * 480;
+                        setEditorState(prev => {
+                            const newTempos = [...prev.tempos];
+                            const rawNewBpm = Math.max(20, Math.min(500, dragInfo.initialBpm! + bpmDelta));
+                            const newBpm = Math.round(rawNewBpm * 4) / 4;
+                            newTempos[dragInfo.tempoIndex!].bpm = newBpm;
+                            return { ...prev, tempos: newTempos };
+                        }, true);
+                    } else {
+                        const dy = (e.clientY - dragInfo.startY) / zoomScale;
+                        const bpmDelta = (dy / totalHeight) * 480;
+                        setEditorState(prev => {
+                            const newTempos = [...prev.tempos];
+                            const rawNewBpm = Math.max(20, Math.min(500, dragInfo.initialBpm! - bpmDelta));
+                            const newBpm = Math.round(rawNewBpm * 4) / 4;
+                            newTempos[dragInfo.tempoIndex!].bpm = newBpm;
+                            return { ...prev, tempos: newTempos };
+                        }, true);
+                    }
+                } else if (dragInfo.type === 'velocity' && dragInfo.noteId) {
+                    if (isVertical) {
+                        const dx = (e.clientX - dragInfo.startX) / zoomScale;
+                        const velDelta = dx / totalHeight;
                         const newVel = Math.max(0.02, Math.min(1.0, (dragInfo.initialVelocity ?? 0.8) + velDelta));
                         setEditorState(prev => ({
                             ...prev,
@@ -1494,7 +1575,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                         }), true);
                     } else {
                         const dy = (e.clientY - dragInfo.startY) / zoomScale;
-                        const velDelta = -dy / currentTotalH;
+                        const velDelta = -dy / totalHeight;
                         const newVel = Math.max(0.02, Math.min(1.0, (dragInfo.initialVelocity ?? 0.8) + velDelta));
                         setEditorState(prev => ({
                             ...prev,
@@ -1525,8 +1606,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
         const handleMouseUp = async (e: MouseEvent) => {
             if (isDraggingRulerRef.current && (backingTrackUrl || backingTrackRef.current)) {
-                // Apply a hidden -350ms offset for mp3 and ytmp3 in MIDI editor
-                const defaultOffsetMs = backingTrackOffset - 350;
+                const defaultOffsetMs = backingTrackOffset - 0;
                 const userOffsetMs = userAudioSyncOffset;
                 const totalOffsetMs = defaultOffsetMs + userOffsetMs;
                 const midiStartMs = ticksToMs(cursorTick);
@@ -1834,12 +1914,14 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         const tempo = tempos[editingTempoIndex];
         if (!tempo) return null;
 
-        const x = tickToPx(tempo.ticks);
-        const y = totalHeight - ((tempo.bpm - 20) / 480 * totalHeight);
+        const x = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
+        const y = isVertical ? totalWidth - tickToPx(tempo.ticks) : totalHeight - ((tempo.bpm - 20) / 480 * totalHeight);
 
-        // Logika khusus untuk tick 0 agar tidak tertutup sidebar
+        // Positioning transform
         const isFirstTick = tempo.ticks === 0;
-        const transformStyle = isFirstTick ? 'translate(10%, -120%)' : 'translate(-50%, -120%)';
+        const transformStyle = isVertical
+            ? (x > totalHeight - 110 ? 'translate(-105%, -50%)' : 'translate(10px, -50%)')
+            : (isFirstTick ? 'translate(10%, -120%)' : 'translate(-50%, -120%)');
 
         return (
             <div
@@ -2242,23 +2324,37 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                     </div>
 
                                     <svg width="100%" height="100%" className="absolute inset-0 z-10 overflow-visible">
-                                        <defs><linearGradient id="bpmGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgba(251, 191, 36, 0.2)" /><stop offset="100%" stopColor="rgba(251, 191, 36, 0.0)" /></linearGradient></defs>
-                                        <path d={`M ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
-                                        <path d={`M ${tickToPx(tempos[0].ticks)},${totalHeight} L ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')} L ${tickToPx(tempos[tempos.length - 1].ticks)},${totalHeight} Z`} fill="url(#bpmGradient)" />
+                                        <defs>
+                                            <linearGradient id="bpmGradient" x1={isVertical ? "1" : "0"} y1="0" x2="0" y2={isVertical ? "0" : "1"}>
+                                                <stop offset="0%" stopColor="rgba(251, 191, 36, 0.2)" />
+                                                <stop offset="100%" stopColor="rgba(251, 191, 36, 0.0)" />
+                                            </linearGradient>
+                                        </defs>
+                                        {isVertical ? (
+                                            <>
+                                                <path d={`M ${tempos.map(t => `${((t.bpm - 20) / 480) * totalHeight},${totalWidth - tickToPx(t.ticks)}`).join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
+                                                <path d={`M 0,${totalWidth - tickToPx(tempos[0].ticks)} L ${tempos.map(t => `${((t.bpm - 20) / 480) * totalHeight},${totalWidth - tickToPx(t.ticks)}`).join(' L ')} L 0,${totalWidth - tickToPx(tempos[tempos.length - 1].ticks)} Z`} fill="url(#bpmGradient)" />
+                                            </>
+                                        ) : (
+                                            <>
+                                                <path d={`M ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
+                                                <path d={`M ${tickToPx(tempos[0].ticks)},${totalHeight} L ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')} L ${tickToPx(tempos[tempos.length - 1].ticks)},${totalHeight} Z`} fill="url(#bpmGradient)" />
+                                            </>
+                                        )}
 
                                         {tempos.map((tempo, i) => {
-                                            const x = tickToPx(tempo.ticks);
-                                            const y = totalHeight - ((tempo.bpm - 20) / 480 * totalHeight);
-                                            // Peningkatan offset label horizontal agar tidak tertutup sidebar
-                                            const textX = x < 40 ? x + 45 : x;
+                                            const x = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
+                                            const y = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - ((tempo.bpm - 20) / 480 * totalHeight));
+                                            const textX = isVertical ? Math.min(totalHeight - 35, x + 8) : (x < 40 ? x + 45 : x);
+                                            const textY = isVertical ? y + 3 : y - 12;
                                             return (
                                                 <g key={`text-${i}`}>
                                                     <text
                                                         x={textX}
-                                                        y={y - 12}
+                                                        y={textY}
                                                         fill="#fbbf24"
                                                         fontSize="10"
-                                                        textAnchor={x < 40 ? "start" : "middle"}
+                                                        textAnchor={isVertical ? "start" : (x < 40 ? "start" : "middle")}
                                                         className="cursor-pointer font-black"
                                                         onClick={(e) => { e.stopPropagation(); setEditingTempoIndex(i); }}
                                                     >
@@ -2271,36 +2367,65 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
                                     {renderBpmInput()}
 
-                                    {tempos.map((tempo, i) => (
-                                        <div key={i} className="absolute w-3 h-3 bg-amber-400 rounded-full border-2 border-black cursor-pointer transform -translate-x-1/2 -translate-y-1/2 z-20 hover:scale-150 transition-transform"
-                                            style={{ left: tickToPx(tempo.ticks), top: totalHeight - ((tempo.bpm - 20) / 480 * totalHeight) }}
-                                            onMouseDown={(e) => handleBpmMouseDown(e, i)}
-                                            onClick={(e) => { e.stopPropagation(); setEditingTempoIndex(i); }}
-                                        />
-                                    ))}
+                                    {tempos.map((tempo, i) => {
+                                        const left = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
+                                        const top = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - ((tempo.bpm - 20) / 480 * totalHeight));
+                                        return (
+                                            <div key={i} className="absolute w-3 h-3 bg-amber-400 rounded-full border-2 border-black cursor-pointer transform -translate-x-1/2 -translate-y-1/2 z-20 hover:scale-150 transition-transform"
+                                                style={{ left, top }}
+                                                onMouseDown={(e) => handleBpmMouseDown(e, i)}
+                                                onClick={(e) => { e.stopPropagation(); setEditingTempoIndex(i); }}
+                                            />
+                                        );
+                                    })}
 
-                                    <div className="absolute top-0 bottom-0 z-40" style={{ left: tickToPx(cursorTick), pointerEvents: 'none' }}>
-                                        <div className="absolute top-0 bottom-0 w-0.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />
-                                        <div className="absolute -top-4 -translate-x-1/2 flex items-center justify-center gap-1.5 p-1 rounded-full bg-slate-900/50" style={{ pointerEvents: 'auto' }}>
-                                            <button
-                                                onMouseDown={(e) => { e.stopPropagation(); handleDeleteTempoPoint(); }}
-                                                disabled={!nearestTempoPoint || nearestTempoPoint.ticks === 0}
-                                                className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-red-500"
-                                                title="Remove nearest tempo point"
-                                            >
-                                                -
-                                            </button>
-                                            <div className="w-4 h-4 bg-amber-400 rotate-45 transform" />
-                                            <button
-                                                onMouseDown={(e) => { e.stopPropagation(); handleAddTempoPoint(); }}
-                                                disabled={tempos.some(t => t.ticks === cursorTick)}
-                                                className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-green-500"
-                                                title="Add tempo point at cursor"
-                                            >
-                                                +
-                                            </button>
+                                    {isVertical ? (
+                                        <div className="absolute left-0 right-0 z-40" style={{ top: totalWidth - tickToPx(cursorTick), pointerEvents: 'none' }}>
+                                            <div className="absolute left-0 right-0 h-0.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />
+                                            <div className="absolute -top-3 right-2 flex items-center justify-center gap-1.5 p-1 rounded-full bg-slate-900/80 border border-white/10" style={{ pointerEvents: 'auto' }}>
+                                                <button
+                                                    onMouseDown={(e) => { e.stopPropagation(); handleDeleteTempoPoint(); }}
+                                                    disabled={!nearestTempoPoint || nearestTempoPoint.ticks === 0}
+                                                    className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-red-500"
+                                                    title="Remove nearest tempo point"
+                                                >
+                                                    -
+                                                </button>
+                                                <div className="w-3.5 h-3.5 bg-amber-400 rotate-45 transform" />
+                                                <button
+                                                    onMouseDown={(e) => { e.stopPropagation(); handleAddTempoPoint(); }}
+                                                    disabled={tempos.some(t => t.ticks === cursorTick)}
+                                                    className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-green-500"
+                                                    title="Add tempo point at cursor"
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
                                         </div>
-                                    </div>
+                                    ) : (
+                                        <div className="absolute top-0 bottom-0 z-40" style={{ left: tickToPx(cursorTick), pointerEvents: 'none' }}>
+                                            <div className="absolute top-0 bottom-0 w-0.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />
+                                            <div className="absolute -top-4 -translate-x-1/2 flex items-center justify-center gap-1.5 p-1 rounded-full bg-slate-900/50" style={{ pointerEvents: 'auto' }}>
+                                                <button
+                                                    onMouseDown={(e) => { e.stopPropagation(); handleDeleteTempoPoint(); }}
+                                                    disabled={!nearestTempoPoint || nearestTempoPoint.ticks === 0}
+                                                    className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-red-500"
+                                                    title="Remove nearest tempo point"
+                                                >
+                                                    -
+                                                </button>
+                                                <div className="w-4 h-4 bg-amber-400 rotate-45 transform" />
+                                                <button
+                                                    onMouseDown={(e) => { e.stopPropagation(); handleAddTempoPoint(); }}
+                                                    disabled={tempos.some(t => t.ticks === cursorTick)}
+                                                    className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-green-500"
+                                                    title="Add tempo point at cursor"
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             ) : editorViewMode === 'velocity' ? (
                                 <div className="relative w-full h-full bg-[#0c0e12] border-t-2 border-emerald-500/50 select-none overflow-hidden" onMouseDown={(e) => {
@@ -2367,6 +2492,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                     >
                                                         <span className="text-[7px] font-black text-white">{getNoteName(note.midi)}</span>
                                                         <span className="text-[7px] font-extrabold italic text-amber-200">{dynamic}</span>
+                                                        <span className="text-[7px] font-mono text-white/80">{Math.round(vel * 127)}</span>
                                                     </div>
                                                 </div>
                                             );
@@ -2732,6 +2858,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                 key={speed} 
                                                 onClick={() => {
                                                     setPlaybackSpeed(speed);
+                                                    webAudioBackingPlayerRef.current.setRate(speed);
                                                     if (backingTrackRef.current) backingTrackRef.current.playbackRate = speed;
                                                     if (youtubePlayerRef.current && typeof youtubePlayerRef.current.setPlaybackRate === 'function') {
                                                         youtubePlayerRef.current.setPlaybackRate(speed);

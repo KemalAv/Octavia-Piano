@@ -1,6 +1,6 @@
-import { backingPlayheadMs, noteInputOffsetMs, measuredOutputLatencyMs, backingCorrection, routeLocalBackingAudio } from './playbackSync';
+import { backingPlayheadMs, noteInputOffsetMs, measuredOutputLatencyMs, routeLocalBackingAudio, WebAudioBackingPlayer, ensureAudioContextWarm } from './playbackSync';
 import { parsePlaybackFile } from './songLoading';
-import { getDifficultyNoteDurationMs, getMajorNoteVisualDurationMs, getMajorVisualDurationsByNoteId, getPianoPlaybackDurationMs } from './noteInteraction';
+import { getDifficultyNoteDurationMs, getMajorNoteVisualDurationMs, getMajorVisualDurationsByNoteId, getPianoPlaybackDurationMs, getTapNoteDurationMs } from './noteInteraction';
 import React, {
   useState,
   useCallback,
@@ -62,6 +62,7 @@ import {
   DEFAULT_VIEW_MODE,
   DEFAULT_NOTE_LABEL_TYPE,
   DEFAULT_SHOW_ONLY_MAJOR_NOTES,
+  DEFAULT_SHOW_HAND_3D,
   DEFAULT_SHOW_QWERTY_SHORTCUTS,
   DEFAULT_THEME_SETTINGS,
   DEVICE_LAYOUTS,
@@ -104,6 +105,8 @@ import { QwertyManiaView } from "./components/QwertyManiaView";
 import { AcousticPianoService } from "./AcousticPianoService";
 import OffsetIndicator from "./components/OffsetIndicator";
 import { useWakeLock } from "./useWakeLock";
+import { requestAppFullscreen, exitAppFullscreen, isAppFullscreen } from "./fullscreenUtils";
+import { InstallAppPrompt } from "./components/InstallAppPrompt";
 import {
   getActiveKeySignature,
   getActiveTimeSignature,
@@ -414,6 +417,76 @@ const AppContent: React.FC = () => {
     }
   }, [session, user]);
 
+  const currentScreenRef = useRef<Screen>("mainMenu");
+  useEffect(() => {
+    currentScreenRef.current = currentScreen;
+  }, [currentScreen]);
+
+  // Auto-hide mobile browser navigation (Fullscreen) outside main menu
+  useEffect(() => {
+    if (currentScreen !== "mainMenu") {
+      requestAppFullscreen();
+
+      // On mobile devices, ensure any subsequent interaction re-engages fullscreen
+      // if it was interrupted by browser UI or gesture
+      const handleUserInteraction = () => {
+        if (currentScreenRef.current !== "mainMenu" && !isAppFullscreen()) {
+          requestAppFullscreen();
+        }
+      };
+
+      window.addEventListener("touchstart", handleUserInteraction, { passive: true });
+      window.addEventListener("touchend", handleUserInteraction, { passive: true });
+      window.addEventListener("click", handleUserInteraction, { passive: true });
+
+      return () => {
+        window.removeEventListener("touchstart", handleUserInteraction);
+        window.removeEventListener("touchend", handleUserInteraction);
+        window.removeEventListener("click", handleUserInteraction);
+      };
+    } else {
+      exitAppFullscreen();
+    }
+  }, [currentScreen]);
+
+  const PENDING_STATS_STORAGE_KEY = "octavia_pending_stats_v1";
+
+  const getStoredPendingStats = useCallback((): { playtimeMs: number; notesHit: number } => {
+    try {
+      const data = localStorage.getItem(PENDING_STATS_STORAGE_KEY);
+      if (!data) return { playtimeMs: 0, notesHit: 0 };
+      const parsed = JSON.parse(data);
+      return {
+        playtimeMs: typeof parsed.playtimeMs === "number" && parsed.playtimeMs > 0 ? parsed.playtimeMs : 0,
+        notesHit: typeof parsed.notesHit === "number" && parsed.notesHit > 0 ? parsed.notesHit : 0,
+      };
+    } catch {
+      return { playtimeMs: 0, notesHit: 0 };
+    }
+  }, []);
+
+  const savePendingStats = useCallback((playtimeMsToAdd: number, notesHitToAdd: number) => {
+    if (playtimeMsToAdd <= 0 && notesHitToAdd <= 0) return;
+    try {
+      const current = getStoredPendingStats();
+      const updated = {
+        playtimeMs: Math.round(current.playtimeMs + Math.max(0, playtimeMsToAdd)),
+        notesHit: current.notesHit + Math.max(0, notesHitToAdd),
+      };
+      localStorage.setItem(PENDING_STATS_STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error("Failed to save pending stats to localStorage:", e);
+    }
+  }, [getStoredPendingStats]);
+
+  const clearPendingStats = useCallback(() => {
+    try {
+      localStorage.removeItem(PENDING_STATS_STORAGE_KEY);
+    } catch (e) {
+      console.error("Failed to clear pending stats from localStorage:", e);
+    }
+  }, []);
+
   const sessionPlaytimeMs = useRef<number>(0);
   const playtimeStartRef = useRef<number | null>(null);
   const sessionTotalPlaytimeMs = useRef<number>(0);
@@ -565,6 +638,7 @@ const AppContent: React.FC = () => {
 
   const [isTopBarVisible, setIsTopBarVisible] = useState(false);
   const [settingsScrollTarget, setSettingsScrollTarget] = useState<string | undefined>(undefined);
+  const [settingsReturnScreen, setSettingsReturnScreen] = useState<Screen>("mainMenu");
   const topBarTimeoutRef = useRef<number | null>(null);
 
   const [devicePreset, setDevicePreset] = useState<DevicePreset>("desktop");
@@ -658,28 +732,39 @@ const AppContent: React.FC = () => {
   const MIDI_EDITOR_INTERNAL_OFFSET_MS = 200;
 
   const desiredBackingRateRef = useRef(1);
-  const backingMediaSourcesRef = useRef(new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>());
+  const detectedHardwareLatencyMsRef = useRef<number>(0);
+  const backingGainRef = useRef<GainNode | null>(null);
+  const backingAudioBufferRef = useRef<AudioBuffer | null>(null);
+  const decodedBackingCacheRef = useRef<{ url: string; buffer: AudioBuffer } | null>(null);
+  const webAudioBackingPlayerRef = useRef<WebAudioBackingPlayer>(new WebAudioBackingPlayer());
+  const routedMediaElementsRef = useRef<WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>>(new WeakMap());
+
   const setBackingAudioElement = useCallback((element: HTMLAudioElement | null) => {
-    const previous = audioRef.current;
-    if (previous && previous !== element) backingMediaSourcesRef.current.get(previous)?.disconnect();
     audioRef.current = element;
+    if (element && audioContextRef.current) {
+      routeLocalBackingAudio(
+        element,
+        audioContextRef.current,
+        routedMediaElementsRef.current,
+        window.location.origin,
+        backingGainRef.current,
+      );
+    }
   }, []);
-  const connectBackingAudio = useCallback((audio: HTMLAudioElement) => routeLocalBackingAudio(audio, audioContextRef.current, backingMediaSourcesRef.current, window.location.origin), []);
-  const backingOutputLatency = () => {
-    // An existing manual calibration already includes the user's output path.
-    if (userAudioSyncOffsetRef.current !== 0 || noteOffsetMsRef.current !== 0) return 0;
-    return audioRef.current && backingMediaSourcesRef.current.has(audioRef.current) ? measuredOutputLatencyMs(audioContextRef.current) : 0;
-  };
   const applyAudioPlaybackRate = useCallback((audio: HTMLAudioElement | null, rate: number) => {
     if (!audio) return;
     const clampedRate = Math.max(0.1, Math.min(4.0, rate));
     desiredBackingRateRef.current = clampedRate;
     try {
-      audio.defaultPlaybackRate = clampedRate;
-      audio.playbackRate = clampedRate;
       (audio as any).preservesPitch = true;
       (audio as any).mozPreservesPitch = true;
       (audio as any).webkitPreservesPitch = true;
+      if (Math.abs(audio.defaultPlaybackRate - clampedRate) > 0.001) {
+        audio.defaultPlaybackRate = clampedRate;
+      }
+      if (Math.abs(audio.playbackRate - clampedRate) > 0.001) {
+        audio.playbackRate = clampedRate;
+      }
     } catch (e) {
       console.warn("Failed to set audio playback rate", e);
     }
@@ -691,8 +776,45 @@ const AppContent: React.FC = () => {
   const isPreseekingYoutubeRef = useRef(false);
   const currentYoutubeVideoIdRef = useRef<string | null>(null);
 
-  const getAudioStartTime = (baseTimeSec: number, _backingType?: string, offsetMs: number = 0) => {
-    return Math.max(0, (baseTimeSec * 1000) - INITIAL_PLAYBACK_DELAY_MS + offsetMs + userAudioSyncOffsetRef.current) / 1000;
+  const getSyncedElapsedRealMs = useCallback((nowPerf: number = performance.now()): number => {
+    const perfElapsedMs = Math.max(0, nowPerf - performanceStartTimeRef.current);
+    const ctx = audioContextRef.current;
+    if (
+      ctx &&
+      ctx.state === "running" &&
+      audioCtxStartTimeRef.current > 0 &&
+      ctx.currentTime >= audioCtxStartTimeRef.current
+    ) {
+      const ctxElapsedMs = (ctx.currentTime - audioCtxStartTimeRef.current) * 1000;
+      const driftMs = perfElapsedMs - ctxElapsedMs;
+      // Lock performanceStartTimeRef to the AudioContext hardware clock if they diverge by > 20ms
+      // (eliminating mobile/tablet AudioContext wake-up lag between 0:00 and mid-MIDI), while keeping
+      // sub-quantum performance.now() interpolation for smooth 60fps/120fps visuals.
+      if (Math.abs(driftMs) > 20) {
+        performanceStartTimeRef.current = nowPerf - ctxElapsedMs;
+        return Math.max(0, ctxElapsedMs);
+      }
+    }
+    return perfElapsedMs;
+  }, []);
+
+  const getAudioStartTime = (baseTimeSec: number, backingType?: string, offsetMs: number = 0) => {
+    const currentMultiplier = Math.max(0.1, playbackTempoMultiplierRef.current);
+    const isWebAudioBufferActive =
+      (backingType === "mp3" || backingType === "link") &&
+      !!backingAudioBufferRef.current &&
+      !!audioContextRef.current &&
+      !!backingGainRef.current;
+    const hwExtraLatencyMs = isWebAudioBufferActive
+      ? 0
+      : Math.max(
+          0,
+          (detectedHardwareLatencyMsRef.current || measuredOutputLatencyMs(audioContextRef.current)) - 15,
+        );
+    const wallOffsetMs = userAudioSyncOffsetRef.current + hwExtraLatencyMs;
+    const midiStartMs = (baseTimeSec * 1000) - INITIAL_PLAYBACK_DELAY_MS;
+    const effectiveAudioMs = midiStartMs + offsetMs + (wallOffsetMs * currentMultiplier);
+    return Math.max(0, effectiveAudioMs) / 1000;
   };
 
   // Pre-seeks and primes the backing track to the exact offset position while paused
@@ -705,7 +827,7 @@ const AppContent: React.FC = () => {
       backing.type,
       backing.offsetMs || 0,
     );
-    if ((backing.type === "mp3" || backing.type === "link") && audioRef.current) {
+    if ((backing.type === "mp3" || backing.type === "link") && audioRef.current && !backingAudioBufferRef.current) {
       if (audioRef.current.readyState >= 1 && Math.abs(audioRef.current.currentTime - clampedTime) > 0.05) {
         try {
           audioRef.current.currentTime = clampedTime;
@@ -740,6 +862,7 @@ const AppContent: React.FC = () => {
   const triggerBackingTrackPlay = useCallback((clMs: number) => {
     const backing = gameSettingsRef.current?.backingTrack;
     if (!backing || backing.type === "none") {
+      webAudioBackingPlayerRef.current.stop();
       setBackingTrackStatus("playing");
       setBackingTrackError(null);
       backingPlayAttemptTimeRef.current = null;
@@ -756,40 +879,84 @@ const AppContent: React.FC = () => {
 
     const defaultOffsetMs = backing.offsetMs || 0;
     const userOffsetMs = userAudioSyncOffsetRef.current;
-    const totalOffsetMs = defaultOffsetMs + userOffsetMs;
-    const midiStartMs = clMs - INITIAL_PLAYBACK_DELAY_MS;
     const currentMultiplier = Math.max(0.1, playbackTempoMultiplierRef.current);
+    const isWebAudioBufferActive =
+      (backing.type === "mp3" || backing.type === "link") &&
+      !!backingAudioBufferRef.current &&
+      !!audioContextRef.current &&
+      !!backingGainRef.current;
+
+    // When WebAudioBackingPlayer is active, it shares the exact same AudioContext hardware pipeline
+    // as Piano and Metronome, so no fluctuating hwExtraLatencyMs should be injected between them.
+    const hwExtraLatencyMs = isWebAudioBufferActive
+      ? 0
+      : Math.max(
+          0,
+          (detectedHardwareLatencyMsRef.current || measuredOutputLatencyMs(audioContextRef.current)) - 15,
+        );
+    // Physical wall-clock offsets (user offset + extra mobile hardware latency) do NOT scale with song tempo
+    const wallAdvanceMs = userOffsetMs + hwExtraLatencyMs;
+    const midiStartMs = clMs - INITIAL_PLAYBACK_DELAY_MS;
 
     let audioStartTime = 0;
     let startDelayMs = 0;
 
-    if (totalOffsetMs < 0) {
-      const absDelayMs = Math.abs(totalOffsetMs);
-      if (midiStartMs < absDelayMs) {
-        audioStartTime = 0;
-        startDelayMs = absDelayMs - midiStartMs;
-      } else {
-        audioStartTime = (midiStartMs - absDelayMs) / 1000;
-        startDelayMs = 0;
-      }
+    const effectiveAudioMs = midiStartMs + defaultOffsetMs + (wallAdvanceMs * currentMultiplier);
+    if (effectiveAudioMs < 0) {
+      audioStartTime = 0;
+      startDelayMs = -effectiveAudioMs;
     } else {
-      const targetAudioMs = midiStartMs + totalOffsetMs;
-      if (targetAudioMs < 0) {
-        audioStartTime = 0;
-        startDelayMs = Math.abs(targetAudioMs);
-      } else {
-        audioStartTime = targetAudioMs / 1000;
-        startDelayMs = 0;
-      }
+      audioStartTime = effectiveAudioMs / 1000;
+      startDelayMs = 0;
     }
 
-    const effectiveDelayWallMs = startDelayMs / currentMultiplier;
+    const effectiveDelayWallMs = Math.max(0, startDelayMs / currentMultiplier);
     const isOnlineBacking = backing.type === "youtube" || backing.type === "link";
+
+    // Zero-latency Web Audio API path for decoded MP3 / Online Link AudioBuffers:
+    // Plays directly on the AudioContext fast-track (same hardware buffer & clock as Piano and Metronome).
+    if (
+      isWebAudioBufferActive &&
+      backingAudioBufferRef.current &&
+      audioContextRef.current &&
+      backingGainRef.current
+    ) {
+      if (audioRef.current && !audioRef.current.paused) {
+        try {
+          audioRef.current.pause();
+        } catch {}
+      }
+      backingGainRef.current.gain.value = mp3VolumeRef.current;
+      webAudioBackingPlayerRef.current.play(
+        audioContextRef.current,
+        backingGainRef.current,
+        backingAudioBufferRef.current,
+        audioStartTime,
+        effectiveDelayWallMs / 1000,
+        currentMultiplier,
+        wallAdvanceMs / 1000,
+      );
+      backingPlayAttemptTimeRef.current = null;
+      setBackingTrackError(null);
+      setBackingTrackStatus("playing");
+      return;
+    }
 
     if ((backing.type === "mp3" || backing.type === "link") && audioRef.current) {
       const audio = audioRef.current;
-      connectBackingAudio(audio);
-      audio.volume = mp3VolumeRef.current;
+      const isRouted = routeLocalBackingAudio(
+        audio,
+        audioContextRef.current,
+        routedMediaElementsRef.current,
+        window.location.origin,
+        backingGainRef.current,
+      );
+      if (isRouted && backingGainRef.current) {
+        backingGainRef.current.gain.value = mp3VolumeRef.current;
+        audio.volume = 1.0;
+      } else {
+        audio.volume = mp3VolumeRef.current;
+      }
       applyAudioPlaybackRate(audio, currentMultiplier);
 
       if (backing.type === "mp3") {
@@ -798,7 +965,7 @@ const AppContent: React.FC = () => {
         backingPlayAttemptTimeRef.current = null;
         if (startDelayMs === 0) {
           if (audio.readyState >= 1) {
-            if (Math.abs(audio.currentTime - audioStartTime) > 0.15) {
+            if (Math.abs(audio.currentTime - audioStartTime) > 0.015) {
               audio.currentTime = audioStartTime;
             }
           } else {
@@ -812,13 +979,15 @@ const AppContent: React.FC = () => {
           setBackingTrackStatus("playing");
         } else {
           void safePauseAudio();
-          if (audio.readyState >= 1) {
+          if (audio.readyState >= 1 && Math.abs(audio.currentTime) > 0.05) {
             audio.currentTime = 0;
           }
           setBackingTrackStatus("playing");
           audioStartTimeoutRef.current = setTimeout(() => {
             if (isPlayingRef.current && !isWaitStateRef.current && audioRef.current) {
-              audioRef.current.currentTime = 0;
+              if (Math.abs(audioRef.current.currentTime) > 0.05) {
+                audioRef.current.currentTime = 0;
+              }
               applyAudioPlaybackRate(audioRef.current, playbackTempoMultiplierRef.current);
               void safePlayAudio(true);
               setBackingTrackStatus("playing");
@@ -838,7 +1007,7 @@ const AppContent: React.FC = () => {
         }
         if (startDelayMs === 0) {
           if (audio.readyState >= 1) {
-            if (Math.abs(audio.currentTime - audioStartTime) > 0.15) {
+            if (Math.abs(audio.currentTime - audioStartTime) > 0.015) {
               audio.currentTime = audioStartTime;
             }
           } else {
@@ -851,12 +1020,14 @@ const AppContent: React.FC = () => {
           void safePlayAudio(true);
         } else {
           void safePauseAudio();
-          if (audio.readyState >= 1) {
+          if (audio.readyState >= 1 && Math.abs(audio.currentTime) > 0.05) {
             audio.currentTime = 0;
           }
           audioStartTimeoutRef.current = setTimeout(() => {
             if (isPlayingRef.current && !isWaitStateRef.current && audioRef.current) {
-              audioRef.current.currentTime = 0;
+              if (Math.abs(audioRef.current.currentTime) > 0.05) {
+                audioRef.current.currentTime = 0;
+              }
               applyAudioPlaybackRate(audioRef.current, playbackTempoMultiplierRef.current);
               backingPlayAttemptTimeRef.current = performance.now();
               void safePlayAudio(true);
@@ -894,14 +1065,10 @@ const AppContent: React.FC = () => {
       if (startDelayMs === 0) {
         if (typeof youtubePlayerRef.current.seekTo === "function") {
           try {
-            const curYtTime = typeof youtubePlayerRef.current.getCurrentTime === "function"
+            const curYt = typeof youtubePlayerRef.current.getCurrentTime === "function"
               ? youtubePlayerRef.current.getCurrentTime()
               : -1;
-            const curState = typeof youtubePlayerRef.current.getPlayerState === "function"
-              ? youtubePlayerRef.current.getPlayerState()
-              : -1;
-            // Only seek if not already pre-seeked to audioStartTime while paused
-            if (Math.abs(curYtTime - audioStartTime) > 0.25 || (curState !== 2 && curState !== 1)) {
+            if (Math.abs(curYt - audioStartTime) > 0.05) {
               youtubePlayerRef.current.seekTo(audioStartTime, true);
             }
           } catch (e) {
@@ -920,7 +1087,12 @@ const AppContent: React.FC = () => {
           if (isPlayingRef.current && !isWaitStateRef.current && youtubePlayerRef.current) {
             if (typeof youtubePlayerRef.current.seekTo === "function") {
               try {
-                youtubePlayerRef.current.seekTo(0, true);
+                const curYt = typeof youtubePlayerRef.current.getCurrentTime === "function"
+                  ? youtubePlayerRef.current.getCurrentTime()
+                  : -1;
+                if (Math.abs(curYt) > 0.15) {
+                  youtubePlayerRef.current.seekTo(0, true);
+                }
               } catch (e) {
                 console.warn("YouTube seek failed", e);
               }
@@ -941,7 +1113,7 @@ const AppContent: React.FC = () => {
         setBackingTrackStatus("loading");
       }
     }
-  }, [applyAudioPlaybackRate, connectBackingAudio]);
+  }, [applyAudioPlaybackRate]);
 
   const [backingTrackStatus, setBackingTrackStatus] = useState<"idle" | "loading" | "playing" | "stalled" | "error">("idle");
   const backingTrackStatusRef = useRef(backingTrackStatus);
@@ -993,13 +1165,13 @@ const AppContent: React.FC = () => {
   const micActiveNotesRef = useRef<Set<number>>(new Set());
   const noteOffCandidatesRef = useRef<Map<number, number>>(new Map());
 
-  // NEW: Mic Thresholds state - Adjusted defaults to be more sensitive for bass
+  // Mic Thresholds state: Range -30 dB to 0 dB, default -20 dB
   const [micThresholds, setMicThresholds] = useState<MicThresholds>({
-    subBass: -70,
-    bass: -65,
-    mid: -60,
-    treble: -75,
-    highTreble: -75,
+    subBass: -20,
+    bass: -20,
+    mid: -20,
+    treble: -20,
+    highTreble: -20,
   });
   const micThresholdsRef = useRef(micThresholds);
   useEffect(() => {
@@ -1072,7 +1244,7 @@ const AppContent: React.FC = () => {
   const [fingeringWarnings, setFingeringWarnings] = useState<string[]>([]);
   const [fingeringError, setFingeringError] = useState('');
   const [handPoses, setHandPoses] = useState<HandPose[]>([]);
-  const [showHand3D, setShowHand3D] = useState(true);
+  const [showHand3D, setShowHand3D] = useState(DEFAULT_SHOW_HAND_3D);
   const [fingeringPreferences, setFingeringPreferences] = useState<FingeringPreferences>({ handSize: 'M', routing: 'auto', splitMidi: 60 });
   const fingeringLoadController = useRef<AbortController | null>(null);
   const audioPreloadJobRef = useRef(0);
@@ -1108,6 +1280,18 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     musicalCurrentTimeMsRef.current = musicalCurrentTimeMs;
   }, [musicalCurrentTimeMs]);
+
+  useEffect(() => {
+    if (
+      currentScreen === "inGame" &&
+      !isFreePlayModeRef.current &&
+      !isCalibratingRef.current &&
+      !isLoadingFile &&
+      playbackNotes.length === 0
+    ) {
+      setCurrentScreen("songSelection");
+    }
+  }, [currentScreen, isLoadingFile, playbackNotes.length]);
 
   const [isLooping, setIsLooping] = useState(false);
   const [loopStartMs, setLoopStartMs] = useState<number | null>(null);
@@ -1489,21 +1673,25 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (isPlayingRef.current) {
       const currentRealTime = performance.now();
-      const realTimeElapsed = currentRealTime - performanceStartTimeRef.current;
+      const realTimeElapsed = getSyncedElapsedRealMs(currentRealTime);
       // Use the OLD multiplier (which is still in ref) to calculate current musical time
       const currentMusicalTime =
         isWaitStateRef.current ? currentTimeRef.current : pausedMusicalTimeRef.current +
           realTimeElapsed * playbackTempoMultiplierRef.current;
 
-      // Re-anchor time
+      // Re-anchor both performance clock and AudioContext clock
       pausedMusicalTimeRef.current = currentMusicalTime;
       performanceStartTimeRef.current = currentRealTime;
+      audioCtxStartTimeRef.current = audioContextRef.current
+        ? audioContextRef.current.currentTime
+        : currentRealTime / 1000;
     }
     // Update ref to new multiplier
     playbackTempoMultiplierRef.current = playbackTempoMultiplier;
+    webAudioBackingPlayerRef.current.setRate(playbackTempoMultiplier);
 
     // Reposition with the new rate: physical offsets keep their real duration.
-    if (audioRef.current) {
+    if (audioRef.current && !backingAudioBufferRef.current) {
       if (audioRef.current.readyState >= 1) audioRef.current.currentTime = getAudioStartTime(pausedMusicalTimeRef.current / 1000, gameSettingsRef.current?.backingTrack?.type, gameSettingsRef.current?.backingTrack?.offsetMs || 0);
       lastAudioSyncTimeRef.current = performance.now();
       applyAudioPlaybackRate(audioRef.current, playbackTempoMultiplier);
@@ -1575,7 +1763,7 @@ const AppContent: React.FC = () => {
     userAudioSyncOffsetRef.current = userAudioSyncOffset;
     if (isPlayingRef.current && !isWaitStateRef.current) {
       const rate = playbackTempoMultiplierRef.current;
-      const time = pausedMusicalTimeRef.current + (performance.now() - performanceStartTimeRef.current) * rate;
+      const time = pausedMusicalTimeRef.current + getSyncedElapsedRealMs(performance.now()) * rate;
       triggerBackingTrackPlay(time);
     } else {
       preseekBackingTrackToTime(currentTimeRef.current);
@@ -1596,6 +1784,9 @@ const AppContent: React.FC = () => {
   }, [metronomePianoOffsetMs]);
 
   const [detectedHardwareLatencyMs, setDetectedHardwareLatencyMs] = useState<number>(0);
+  useEffect(() => {
+    detectedHardwareLatencyMsRef.current = detectedHardwareLatencyMs;
+  }, [detectedHardwareLatencyMs]);
   const allBeatTimesRef = useRef<BeatInfo[]>([]);
   useEffect(() => {
     allBeatTimesRef.current = allBeatTimes;
@@ -1646,16 +1837,16 @@ const AppContent: React.FC = () => {
   }, [maxCombo]);
 
   const [lastJudgment, setLastJudgment] = useState<
-    "perfect" | "great" | "good" | "miss" | null
+    "perfect" | "great" | "good" | "miss" | "hit" | "error" | null
   >(null);
-  const lastJudgmentRef = useRef<"perfect" | "great" | "good" | "miss" | null>(
+  const lastJudgmentRef = useRef<"perfect" | "great" | "good" | "miss" | "hit" | "error" | null>(
     null,
   );
   useEffect(() => {
     lastJudgmentRef.current = lastJudgment;
   }, [lastJudgment]);
 
-  const [displayJudgment, setDisplayJudgment] = useState<{ id: number; type: 'perfect' | 'great' | 'good' | 'miss' } | null>(null);
+  const [displayJudgment, setDisplayJudgment] = useState<{ id: number; type: 'perfect' | 'great' | 'good' | 'miss' | 'hit' | 'error' } | null>(null);
   const judgmentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (lastJudgment) {
@@ -1720,18 +1911,26 @@ const AppContent: React.FC = () => {
   const [showOnlyMajorNotes, setShowOnlyMajorNotes] = useState<boolean>(
     DEFAULT_SHOW_ONLY_MAJOR_NOTES,
   );
-  const tapOnlyMode = instrumentMode === "drum" || showOnlyMajorNotes;
+  const isMajorNotesForced = instrumentMode === "drum" || gameplayStyle === "computer";
+  const effectiveShowOnlyMajorNotes = isMajorNotesForced ? true : showOnlyMajorNotes;
+  const tapOnlyMode = isMajorNotesForced || showOnlyMajorNotes;
   // The cap belongs to the note's onset BPM, never the current playhead BPM.
   const majorVisualDurationByNoteId = useMemo(
-    () => getMajorVisualDurationsByNoteId(
-      notesForGame,
-      timeMs => getActiveTempoBpmAtOriginalTime(
-        timeMs,
-        tempoEvents,
-        currentTempoBpm ?? DEFAULT_MUSICXML_TEMPO_BPM,
-      ),
-    ),
-    [currentTempoBpm, notesForGame, tempoEvents],
+    () => {
+      const isSheetQwerty = viewMode === "sheet-qwerty";
+      return new Map(notesForGame.map(note => {
+        const bpm = getActiveTempoBpmAtOriginalTime(
+          note.timeMs,
+          tempoEvents,
+          currentTempoBpm ?? DEFAULT_MUSICXML_TEMPO_BPM,
+        );
+        const cap = isSheetQwerty
+          ? getTapNoteDurationMs(bpm)
+          : getMajorNoteVisualDurationMs(bpm);
+        return [note.noteId, Math.min(note.durationMs, cap)];
+      }));
+    },
+    [currentTempoBpm, notesForGame, tempoEvents, viewMode],
   );
   const majorVisualNotesForGame = useMemo(
     () =>
@@ -1807,6 +2006,9 @@ const AppContent: React.FC = () => {
         tempoEvents,
         currentTempoBpm ?? DEFAULT_MUSICXML_TEMPO_BPM,
       );
+    if (viewMode === "sheet-qwerty") {
+      return getTapNoteDurationMs(sourceBpm);
+    }
     return getMajorNoteVisualDurationMs(sourceBpm);
   }, [
     currentTempoBpm,
@@ -1814,6 +2016,7 @@ const AppContent: React.FC = () => {
     isFreePlayMode,
     musicalCurrentTimeMs,
     tempoEvents,
+    viewMode,
   ]);
   const [showQwertyShortcuts, setShowQwertyShortcuts] = useState<boolean>(
     DEFAULT_SHOW_QWERTY_SHORTCUTS,
@@ -1824,7 +2027,8 @@ const AppContent: React.FC = () => {
     DEFAULT_SHOW_PERFECT_JUDGMENT,
   );
   const [lowDetailMode, setLowDetailMode] = useState<boolean>(true);
-  const [hidePianoKeyboardNonFalling, setHidePianoKeyboardNonFalling] = useState<boolean>(true);
+  const [showPianoKeyboardNonFalling, setShowPianoKeyboardNonFalling] = useState<boolean>(false);
+  const [showDrumPads, setShowDrumPads] = useState<boolean>(false);
   const [showDynamics, setShowDynamics] = useState<boolean>(false);
   const [resolutionScale, setResolutionScale] = useState<number>(1.0);
   const [zoomDirection, setZoomDirection] = useState<"normal" | "reverse">(
@@ -1906,7 +2110,16 @@ const AppContent: React.FC = () => {
         }
         if (s.lastDrumViewMode !== undefined) setLastDrumViewMode(s.lastDrumViewMode);
         if (s.gameplayStyle !== undefined) setGameplayStyle(s.gameplayStyle);
-        if (s.hidePianoKeyboardNonFalling !== undefined) setHidePianoKeyboardNonFalling(s.hidePianoKeyboardNonFalling);
+        if (s.showPianoKeyboardNonFalling !== undefined) {
+          setShowPianoKeyboardNonFalling(s.showPianoKeyboardNonFalling);
+        } else if (s.hidePianoKeyboardNonFalling !== undefined) {
+          setShowPianoKeyboardNonFalling(!s.hidePianoKeyboardNonFalling);
+        }
+        if (s.showDrumPads !== undefined) {
+          setShowDrumPads(s.showDrumPads);
+        } else if (s.hideDrumPads !== undefined) {
+          setShowDrumPads(!s.hideDrumPads);
+        }
         if (s.showDynamics !== undefined) setShowDynamics(!!s.showDynamics);
         if (s.resolutionScale !== undefined) {
           setResolutionScale(s.resolutionScale);
@@ -1959,7 +2172,8 @@ const AppContent: React.FC = () => {
       lastDrumViewMode,
       gameplayStyle,
       resolutionScale,
-      hidePianoKeyboardNonFalling,
+      showPianoKeyboardNonFalling,
+      showDrumPads,
       showDynamics,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -2000,14 +2214,16 @@ const AppContent: React.FC = () => {
     lastDrumViewMode,
     gameplayStyle,
     resolutionScale,
-    hidePianoKeyboardNonFalling,
+    showPianoKeyboardNonFalling,
+    showDrumPads,
     showDynamics,
   ]);
 
   const resetSettings = useCallback(() => {
     setFingeringPreferences({ handSize: 'M', routing: 'auto', splitMidi: 60 });
-    setShowHand3D(true);
-    setHidePianoKeyboardNonFalling(true);
+    setShowHand3D(DEFAULT_SHOW_HAND_3D);
+    setShowPianoKeyboardNonFalling(false);
+    setShowDrumPads(false);
     setShowDynamics(false);
     setMasterVolume(DEFAULT_MASTER_VOLUME);
     setMetronomeVolume(DEFAULT_METRONOME_VOLUME);
@@ -2030,11 +2246,11 @@ const AppContent: React.FC = () => {
     setShowPerfectJudgment(DEFAULT_SHOW_PERFECT_JUDGMENT);
     setUiZoomAuto(true);
     setMicThresholds({
-      subBass: -70,
-      bass: -65,
-      mid: -60,
-      treble: -75,
-      highTreble: -75,
+      subBass: -20,
+      bass: -20,
+      mid: -20,
+      treble: -20,
+      highTreble: -20,
     });
     setNoteOffsetMs(0);
     setZoomDirection(DEFAULT_ZOOM_DIRECTION);
@@ -2347,8 +2563,13 @@ const AppContent: React.FC = () => {
           return;
         }
         const totalAvailableContentHeight = contentAreaDiv.clientHeight;
-        const isPianoKeyboardVisible = instrumentMode !== "drum" && (viewMode === "falling" || !hidePianoKeyboardNonFalling);
-        const subtractHeight = isPianoKeyboardVisible ? (layoutConfig.whiteKeyHeight + layoutConfig.keyLabelHeight) : 0;
+        const isPianoKeyboardVisible = instrumentMode !== "drum" && (viewMode === "falling" || showPianoKeyboardNonFalling);
+        const isDrumPadsVisible = instrumentMode === "drum" && viewMode !== "falling" && showDrumPads;
+        const subtractHeight = isPianoKeyboardVisible
+          ? (layoutConfig.whiteKeyHeight + layoutConfig.keyLabelHeight)
+          : isDrumPadsVisible
+          ? Math.round(totalAvailableContentHeight * 0.5)
+          : 0;
         const actualHeightForDynamicView = Math.max(
           0,
           totalAvailableContentHeight - subtractHeight,
@@ -2367,7 +2588,7 @@ const AppContent: React.FC = () => {
       if (contentAreaRef.current)
         contentAreaObserver.unobserve(contentAreaRef.current);
     };
-  }, [notesForGame.length, currentScreen, layoutConfig, isFreePlayMode, instrumentMode, viewMode, hidePianoKeyboardNonFalling]);
+  }, [notesForGame.length, currentScreen, layoutConfig, isFreePlayMode, instrumentMode, viewMode, showPianoKeyboardNonFalling, showDrumPads]);
 
   useEffect(() => {
     isFreePlayModeRef.current = isFreePlayMode;
@@ -2378,8 +2599,12 @@ const AppContent: React.FC = () => {
       let context = audioContextRef.current;
       const updateLatency = () => {
         if (!context) return;
+        ensureAudioContextWarm(context);
         const hwLat = Math.round(measuredOutputLatencyMs(context));
-        if (hwLat > 0) setDetectedHardwareLatencyMs(hwLat);
+        if (hwLat > 0) {
+          detectedHardwareLatencyMsRef.current = hwLat;
+          setDetectedHardwareLatencyMs(hwLat);
+        }
       };
 
       if (!context) {
@@ -2395,6 +2620,9 @@ const AppContent: React.FC = () => {
           masterGainRef.current.connect(context.destination);
           metronomeGainRef.current = context.createGain();
           metronomeGainRef.current.connect(context.destination);
+          backingGainRef.current = context.createGain();
+          backingGainRef.current.gain.value = mp3VolumeRef.current;
+          backingGainRef.current.connect(context.destination);
           updateLatency();
           context.onstatechange = () => {
             updateLatency();
@@ -2435,8 +2663,12 @@ const AppContent: React.FC = () => {
 
   // Consolidated Backing Track Volume Effect
   useEffect(() => {
+    if (backingGainRef.current) {
+      backingGainRef.current.gain.value = mp3Volume;
+    }
     if (audioRef.current) {
-      audioRef.current.volume = mp3Volume;
+      const isRouted = routedMediaElementsRef.current.has(audioRef.current);
+      audioRef.current.volume = isRouted ? 1.0 : mp3Volume;
     }
     if (
       youtubePlayerRef.current &&
@@ -2449,6 +2681,50 @@ const AppContent: React.FC = () => {
       }
     }
   }, [mp3Volume]);
+
+  const decodeBackingTrackUrl = useCallback(
+    async (url: string | undefined | null): Promise<AudioBuffer | null> => {
+      if (!url) {
+        backingAudioBufferRef.current = null;
+        return null;
+      }
+      if (decodedBackingCacheRef.current?.url === url) {
+        backingAudioBufferRef.current = decodedBackingCacheRef.current.buffer;
+        return decodedBackingCacheRef.current.buffer;
+      }
+      const ready = await initializeAudioContext(false);
+      if (!ready || !audioContextRef.current) return null;
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) return null;
+        const ab = await resp.arrayBuffer();
+        const decoded = await audioContextRef.current.decodeAudioData(ab);
+        decodedBackingCacheRef.current = { url, buffer: decoded };
+        backingAudioBufferRef.current = decoded;
+        return decoded;
+      } catch (e) {
+        console.warn("Backing track Web Audio decode fallback to HTMLAudioElement:", e);
+        backingAudioBufferRef.current = null;
+        return null;
+      }
+    },
+    [initializeAudioContext],
+  );
+
+  useEffect(() => {
+    if (isSettingsPreviewActiveRef.current) return;
+    const backing = gameSettings?.backingTrack;
+    if (backing && (backing.type === "mp3" || backing.type === "link") && backing.url) {
+      if (decodedBackingCacheRef.current?.url === backing.url) {
+        backingAudioBufferRef.current = decodedBackingCacheRef.current.buffer;
+      } else {
+        void decodeBackingTrackUrl(backing.url);
+      }
+    } else {
+      backingAudioBufferRef.current = null;
+      webAudioBackingPlayerRef.current.stop();
+    }
+  }, [gameSettings?.backingTrack?.url, gameSettings?.backingTrack?.type, decodeBackingTrackUrl]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -2552,8 +2828,6 @@ const AppContent: React.FC = () => {
     if (youtubeContainerRef.current) {
       youtubeContainerRef.current.innerHTML = '<div id="youtube-player"></div>';
     }
-    const effectiveOffsetMs = gameSettingsRef.current?.backingTrack?.offsetMs ?? backingTrackOffset ?? 0;
-    const initialStartSec = Math.max(0, Math.floor((-INITIAL_PLAYBACK_DELAY_MS + effectiveOffsetMs + userAudioSyncOffsetRef.current) / 1000));
     try {
       youtubePlayerRef.current = new (window as any).YT.Player("youtube-player", {
         height: "0",
@@ -2567,7 +2841,6 @@ const AppContent: React.FC = () => {
           modestbranding: 1,
           rel: 0,
           showinfo: 0,
-          ...(initialStartSec > 0 ? { start: initialStartSec } : {}),
         },
         events: {
           onReady: (event: any) => {
@@ -2581,32 +2854,11 @@ const AppContent: React.FC = () => {
               if (backing && backing.type === "youtube") {
                 triggerBackingTrackPlay(currentTimeRef.current);
               }
-            } else {
-              // Automatically pre-seek/prime to offset position (just like scrolling mouse wheel to bottom)
-              const targetOffsetMs = gameSettingsRef.current?.backingTrack?.offsetMs ?? backingTrackOffset ?? 0;
-              const targetSec = getAudioStartTime(currentTimeRef.current / 1000, "youtube", targetOffsetMs);
-              try {
-                isPreseekingYoutubeRef.current = true;
-                if (typeof event.target.mute === "function") event.target.mute();
-                event.target.seekTo(targetSec, true);
-              } catch (e) {}
             }
           },
           onStateChange: (event: any) => {
             // YT.PlayerState.PLAYING = 1, BUFFERING = 3
             if (event.data === 1) {
-              if (!isPlayingRef.current && isPreseekingYoutubeRef.current) {
-                isPreseekingYoutubeRef.current = false;
-                try {
-                  event.target.pauseVideo();
-                  const targetOffsetMs = gameSettingsRef.current?.backingTrack?.offsetMs ?? backingTrackOffset ?? 0;
-                  const targetSec = getAudioStartTime(currentTimeRef.current / 1000, "youtube", targetOffsetMs);
-                  event.target.seekTo(targetSec, true);
-                  if (typeof event.target.unMute === "function") event.target.unMute();
-                  if (typeof event.target.setVolume === "function") event.target.setVolume(mp3VolumeRef.current * 100);
-                } catch (e) {}
-                return;
-              }
               isPreseekingYoutubeRef.current = false;
               try {
                 if (typeof event.target.unMute === "function") event.target.unMute();
@@ -2678,6 +2930,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const backingUrl = gameSettings?.backingTrack?.url;
     return () => {
+      if (isSettingsPreviewActiveRef.current) return;
       if (backingUrl && backingUrl.startsWith("blob:")) {
         URL.revokeObjectURL(backingUrl);
       }
@@ -3097,6 +3350,7 @@ const AppContent: React.FC = () => {
 
   // Robust Audio Pause Helper
   const safePauseAudio = useCallback(async () => {
+    webAudioBackingPlayerRef.current.stop();
     if (audioRef.current) {
       if (audioPlayPromiseRef.current) {
         try {
@@ -3172,13 +3426,18 @@ const AppContent: React.FC = () => {
       shouldRewind: boolean = true,
       forceResetToZero: boolean = false,
     ) => {
+      const isAutoplay =
+        !isCalibratingRef.current &&
+        (gameSettingsRef.current?.isAutoplay ??
+          ((gameSettingsRef.current?.waitMode || waitMode) === "off" &&
+            !isLearnModeActiveRef.current));
+
       if (playtimeStartRef.current !== null) {
         sessionPlaytimeMs.current +=
           performance.now() - playtimeStartRef.current;
       }
-      if (isCacheableMode(gameSettingsRef.current)) {
-        sessionTotalPlaytimeMs.current += sessionPlaytimeMs.current;
-        sessionTotalNotesHit.current += hitCountRef.current;
+      if (!isAutoplay) {
+        savePendingStats(sessionPlaytimeMs.current, hitCountRef.current);
       }
       sessionPlaytimeMs.current = 0;
       playtimeStartRef.current = null;
@@ -3526,8 +3785,9 @@ const AppContent: React.FC = () => {
   );
 
   const uploadSessionStats = useCallback(async () => {
-    const playtimeToAdd = Math.round(sessionTotalPlaytimeMs.current);
-    const notesHitToAdd = sessionTotalNotesHit.current;
+    const pending = getStoredPendingStats();
+    const playtimeToAdd = Math.round(pending.playtimeMs + sessionTotalPlaytimeMs.current);
+    const notesHitToAdd = pending.notesHit + sessionTotalNotesHit.current;
     if (!session || (playtimeToAdd === 0 && notesHitToAdd === 0)) return;
     try {
       const { error } = await supabase.rpc("increment_user_stats", {
@@ -3537,11 +3797,12 @@ const AppContent: React.FC = () => {
       if (!error) {
         sessionTotalPlaytimeMs.current = 0;
         sessionTotalNotesHit.current = 0;
+        clearPendingStats();
       }
     } catch (e) {
       console.error("Error calling RPC to upload stats:", e);
     }
-  }, [session]);
+  }, [session, getStoredPendingStats, clearPendingStats]);
 
   const sessionRef = useRef(session);
   useEffect(() => {
@@ -3550,18 +3811,28 @@ const AppContent: React.FC = () => {
 
   useEffect(() => {
     const handlePageHide = () => {
+      const isAutoplay =
+        !isCalibratingRef.current &&
+        (gameSettingsRef.current?.isAutoplay ??
+          ((gameSettingsRef.current?.waitMode || "strict") === "off" &&
+            !isLearnModeActiveRef.current));
+
       if (isPlayingRef.current && playtimeStartRef.current !== null) {
         const finalPlaytimeChunk = performance.now() - playtimeStartRef.current;
         sessionPlaytimeMs.current += finalPlaytimeChunk;
-        if (isCacheableMode(gameSettingsRef.current)) {
-          sessionTotalPlaytimeMs.current += sessionPlaytimeMs.current;
-          sessionTotalNotesHit.current += hitCountRef.current;
-        }
       }
-      const playtimeToAdd = Math.round(sessionTotalPlaytimeMs.current);
-      const notesHitToAdd = sessionTotalNotesHit.current;
-      const supabaseUrl = process.env.VITE_SUPABASE_URL;
-      const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
+      if (!isAutoplay && sessionPlaytimeMs.current > 0) {
+        savePendingStats(sessionPlaytimeMs.current, hitCountRef.current);
+      }
+      const pending = getStoredPendingStats();
+      const playtimeToAdd = Math.round(pending.playtimeMs + sessionTotalPlaytimeMs.current);
+      const notesHitToAdd = pending.notesHit + sessionTotalNotesHit.current;
+      const supabaseUrl =
+        (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_SUPABASE_URL) ||
+        (typeof process !== "undefined" ? (process as any).env?.VITE_SUPABASE_URL : undefined);
+      const supabaseAnonKey =
+        (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) ||
+        (typeof process !== "undefined" ? (process as any).env?.VITE_SUPABASE_ANON_KEY : undefined);
       const currentSession = sessionRef.current;
       if (
         !currentSession ||
@@ -3594,7 +3865,7 @@ const AppContent: React.FC = () => {
     };
     window.addEventListener("pagehide", handlePageHide);
     return () => window.removeEventListener("pagehide", handlePageHide);
-  }, []);
+  }, [savePendingStats, getStoredPendingStats]);
 
   // Fallback & Watchdog Effect for YouTube / Online MP3 Backing Track
   useEffect(() => {
@@ -3608,6 +3879,14 @@ const AppContent: React.FC = () => {
       const elapsedSinceAttempt = attemptTime !== null ? now - attemptTime : 0;
 
       if (backing.type === 'link') {
+        if (backingAudioBufferRef.current) {
+          backingPlayAttemptTimeRef.current = null;
+          setBackingTrackError(null);
+          if (backingTrackStatusRef.current !== 'playing') {
+            setBackingTrackStatus('playing');
+          }
+          return;
+        }
         const audio = audioRef.current;
         if (audio && !audio.paused && audio.currentTime > 0 && !audio.error) {
           backingPlayAttemptTimeRef.current = null;
@@ -3823,13 +4102,13 @@ const AppContent: React.FC = () => {
         if (isPlayingRef.current) {
           triggerBackingTrackPlay(cl);
         } else {
-          // Paused seeking (matching MidiEditor offset math)
-          const defaultOffset = backing.offsetMs || 0;
-          const userMs = userAudioSyncOffsetRef.current;
-          const totalOffsetMs = defaultOffset + userMs;
-          const midiStartMs = cl - INITIAL_PLAYBACK_DELAY_MS;
-          const clampedTime = Math.max(0, midiStartMs + totalOffsetMs) / 1000;
-          if ((backing.type === "mp3" || backing.type === "link") && audioRef.current) {
+          webAudioBackingPlayerRef.current.stop();
+          const clampedTime = getAudioStartTime(
+            cl / 1000,
+            backing.type,
+            backing.offsetMs || 0,
+          );
+          if ((backing.type === "mp3" || backing.type === "link") && audioRef.current && !backingAudioBufferRef.current) {
             if (audioRef.current.readyState >= 1) {
               audioRef.current.currentTime = clampedTime;
             }
@@ -3971,7 +4250,7 @@ const AppContent: React.FC = () => {
           hasAudioStartedThisStretchRef.current = true;
           if (backingTrackStatus !== "playing") setBackingTrackStatus("playing");
         } else if (backing && !isWaitStateRef.current) {
-          const currentEstTime = pausedMusicalTimeRef.current + (performance.now() - performanceStartTimeRef.current) * currentPlaybackTempoMultiplier;
+          const currentEstTime = pausedMusicalTimeRef.current + getSyncedElapsedRealMs(performance.now()) * currentPlaybackTempoMultiplier;
           triggerBackingTrackPlay(currentEstTime);
         }
       }
@@ -4028,10 +4307,8 @@ const AppContent: React.FC = () => {
         }
       }
 
-      const realTimeElapsedSinceStartOrPause = performance.now() - performanceStartTimeRef.current;
-      const conceptualMusicalTimeNoFreeze = pausedMusicalTimeRef.current + realTimeElapsedSinceStartOrPause * currentPlaybackTempoMultiplier;
-
-      const conceptualMusicalTime = conceptualMusicalTimeNoFreeze;
+      const realTimeElapsedSinceStartOrPause = getSyncedElapsedRealMs(currentRealTime);
+      const conceptualMusicalTime = pausedMusicalTimeRef.current + realTimeElapsedSinceStartOrPause * currentPlaybackTempoMultiplier;
 
       // Initial sync (No more nudging)
 
@@ -4068,7 +4345,7 @@ const AppContent: React.FC = () => {
             clearTimeout(audioStartTimeoutRef.current);
             audioStartTimeoutRef.current = null;
           }
-          if (audioRef.current && !audioRef.current.paused) safePauseAudio();
+          if (webAudioBackingPlayerRef.current.isPlaying() || (audioRef.current && !audioRef.current.paused)) void safePauseAudio();
           if (youtubePlayerRef.current) {
             try {
               if (
@@ -4151,7 +4428,7 @@ const AppContent: React.FC = () => {
         const audioCtx = audioContextRef.current;
         const schedulingLookaheadRealMs = 500;
         const idealCurrentTimeRealMs =
-          currentTimeRef.current / currentPlaybackTempoMultiplier;
+          conceptualMusicalTime / currentPlaybackTempoMultiplier;
         const lookaheadIdealTimeRealMs =
           idealCurrentTimeRealMs + schedulingLookaheadRealMs;
         let nextIndex = nextBeatToScheduleIndexRef.current;
@@ -4167,7 +4444,7 @@ const AppContent: React.FC = () => {
             const timeUntilBeatPlaysRealMs =
               beat.timeMs - idealCurrentTimeRealMs;
 
-            // Scheduling logic: Use a high-precision target time with Metronome & Piano Offset.
+            // Scheduling logic: Schedule on the unified AudioContext timeline with Metronome Offset.
             const targetAudioContextTime =
               audioCtx.currentTime +
               (timeUntilBeatPlaysRealMs - metronomePianoOffsetMsRef.current) / 1000;
@@ -4242,7 +4519,7 @@ const AppContent: React.FC = () => {
         const audioCtx = audioContextRef.current;
         const lookaheadRealMs = 250;
         const lookaheadMusicalMs = lookaheadRealMs * currentPlaybackTempoMultiplier;
-        const lookaheadTargetMusicalTime = currentTimeRef.current + lookaheadMusicalMs;
+        const lookaheadTargetMusicalTime = conceptualMusicalTime + lookaheadMusicalMs;
 
         let schedIdx = nextAutoplayAudioScheduleIndexRef.current;
         while (schedIdx < notes.length) {
@@ -4259,7 +4536,7 @@ const AppContent: React.FC = () => {
                 : note.velocity;
               const timeUntilNotePlaysRealSec = Math.max(
                 0,
-                (note.timeMs - currentTimeRef.current) / (1000 * currentPlaybackTempoMultiplier),
+                (note.timeMs - conceptualMusicalTime) / (1000 * currentPlaybackTempoMultiplier),
               );
               const targetAudioTime = audioCtx.currentTime + timeUntilNotePlaysRealSec;
 
@@ -4330,11 +4607,12 @@ const AppContent: React.FC = () => {
               setActivePlaybackNotesInfo((prev) => {
                 const nm = new Map(prev);
                 for (const [existingId, existingInfo] of nm.entries()) {
+                  const info = existingInfo as any;
                   if (
-                    existingInfo.status === "user_played" &&
-                    (existingInfo.hand === note.hand || existingInfo.midi === note.midi) &&
+                    info.status === "user_played" &&
+                    (info.hand === note.hand || info.midi === note.midi) &&
                     existingId !== noteId &&
-                    note.timeMs - existingInfo.timeMs > 15
+                    note.timeMs - info.timeMs > 15
                   ) {
                     nm.delete(existingId);
                     activeNoteInstancesRef.current.delete(existingId);
@@ -4551,17 +4829,36 @@ const AppContent: React.FC = () => {
             previousMetronomeModeRef.current = null;
           }
 
-          // Clean up the loaded calibration song and MIDI states
+          // Clean up the loaded calibration song and MIDI states completely
+          fileRef.current = null;
+          notesForGameRef.current = [];
           setPlaybackNotes([]);
           setCurrentFileName(null);
+          setCurrentOnlineSongId(null);
           setAnalysisResult(null);
           setInitialTimeSignature(DEFAULT_TIME_SIGNATURE);
           setInitialKeySignature(DEFAULT_KEY_SIGNATURE);
           setCurrentTempoBpm(null);
           setTempoEvents([]);
           setSignatureEvents([]);
+          setBarLines([]);
+          clearScheduledNotes();
+          clearScheduledMetronomeSounds();
+          hitNoteIdsRef.current.clear();
+          presatisfiedNoteIdsRef.current.clear();
+          noteJudgmentsRef.current.clear();
+          scheduledAutoplayNoteIdsRef.current.clear();
+          currentTimeRef.current = 0;
+          pausedMusicalTimeRef.current = 0;
+          setMusicalCurrentTimeMs(0);
+          setSettingsReturnScreen("songSelection");
 
-          alert(`Calibration Finished! Note Offset updated from ${previousOffset}ms by ${avgDelta > 0 ? '+' : ''}${avgDelta}ms to: ${newOffset > 0 ? '+' : ''}${newOffset}ms based on your average input timing.`);
+          const calibMsg = appLanguage === 'id'
+            ? `Kalibrasi Selesai! Hitbox Offset diperbarui dari ${previousOffset}ms sebesar ${avgDelta > 0 ? '+' : ''}${avgDelta}ms menjadi: ${newOffset > 0 ? '+' : ''}${newOffset}ms berdasarkan rata-rata timing ketukan Anda.`
+            : appLanguage === 'es'
+            ? `¡Calibración Finalizada! Desplazamiento Hitbox actualizado de ${previousOffset}ms por ${avgDelta > 0 ? '+' : ''}${avgDelta}ms a: ${newOffset > 0 ? '+' : ''}${newOffset}ms según tu tiempo promedio de toque.`
+            : `Calibration Finished! Hitbox Offset updated from ${previousOffset}ms by ${avgDelta > 0 ? '+' : ''}${avgDelta}ms to: ${newOffset > 0 ? '+' : ''}${newOffset}ms based on your average input timing.`;
+          alert(calibMsg);
           setCurrentScreen("settings");
           return;
         } else {
@@ -4570,6 +4867,10 @@ const AppContent: React.FC = () => {
               performance.now() - playtimeStartRef.current;
             playtimeStartRef.current = null;
           }
+          if (!isAutoplay) {
+            savePendingStats(sessionPlaytimeMs.current, hitCountRef.current);
+          }
+          sessionPlaytimeMs.current = 0;
           setIsPlaying(false);
           isPlayingRef.current = false;
           isUserPausedRef.current = false;
@@ -4577,6 +4878,7 @@ const AppContent: React.FC = () => {
             cancelAnimationFrame(playbackRequestRef.current);
 
           // Stop background backing track automatically
+          webAudioBackingPlayerRef.current.stop();
           if (audioRef.current) {
             try {
               audioRef.current.pause();
@@ -4885,6 +5187,15 @@ const AppContent: React.FC = () => {
       drumTyperPadOpacity,
     };
 
+    if (finalSettings.isCalibrationMode || isCalibratingRef.current) {
+      finalSettings.accuracyLevel = 3;
+    } else if (finalSettings.waitMode === 'strict') {
+      finalSettings.accuracyLevel = 3;
+    } else {
+      // Non-stop mode (lenient, retical, autoplay, dsb): accuracy level = 5
+      finalSettings.accuracyLevel = 5;
+    }
+
     setBackingTrackError(null);
     setIsBackingTrackOverlayDismissed(false);
     backingPlayAttemptTimeRef.current = null;
@@ -4895,6 +5206,10 @@ const AppContent: React.FC = () => {
     }
 
     // Preload backing track only if it's a direct online audio link (keep type: 'link' so it's distinguished from uploaded 'mp3')
+    await initializeAudioContext();
+    backingAudioBufferRef.current = null;
+    webAudioBackingPlayerRef.current.stop();
+
     if (finalSettings.backingTrack?.url && finalSettings.backingTrack.type === 'link') {
       const originalUrl = finalSettings.backingTrack.url;
       const isYoutubeUrl = originalUrl.includes('youtube.com') || originalUrl.includes('youtu.be');
@@ -4917,6 +5232,21 @@ const AppContent: React.FC = () => {
         } finally {
           setIsPreloading(false);
         }
+      }
+    }
+
+    // Decode MP3 / online link backing track into a Web Audio AudioBuffer so it plays
+    // on the exact same low-latency AudioContext fast-track as the Piano and Metronome.
+    if (
+      finalSettings.backingTrack?.url &&
+      (finalSettings.backingTrack.type === 'mp3' || finalSettings.backingTrack.type === 'link')
+    ) {
+      setIsPreloading(true);
+      setIsLoadingContent(true);
+      try {
+        await decodeBackingTrackUrl(finalSettings.backingTrack.url);
+      } finally {
+        setIsPreloading(false);
       }
     }
 
@@ -5139,13 +5469,15 @@ const AppContent: React.FC = () => {
       clearTimeout(audioStartTimeoutRef.current);
       audioStartTimeoutRef.current = null;
     }
-    if (
-      playtimeStartRef.current === null &&
-      gameSettingsRef.current &&
-      (gameSettingsRef.current.waitMode === "strict" ||
-        gameSettingsRef.current.waitMode === "retical")
-    )
+    const isAutoplay =
+      !isCalibratingRef.current &&
+      (gameSettingsRef.current?.isAutoplay ??
+        ((gameSettingsRef.current?.waitMode || waitMode) === "off" &&
+          !isLearnModeActiveRef.current));
+
+    if (playtimeStartRef.current === null && !isAutoplay) {
       playtimeStartRef.current = performance.now();
+    }
     if (gameRealStartTimeRef.current === null)
       gameRealStartTimeRef.current =
         performance.now() -
@@ -5267,6 +5599,7 @@ const AppContent: React.FC = () => {
       clearTimeout(audioStartTimeoutRef.current);
       audioStartTimeoutRef.current = null;
     }
+    webAudioBackingPlayerRef.current.stop();
     if (audioRef.current) await safePauseAudio();
     if (youtubePlayerRef.current) await safePauseYoutube();
   }, [
@@ -5360,9 +5693,14 @@ const AppContent: React.FC = () => {
     const isW = notesCurrentlyWaitingForRef.current.size > 0 && waitingBlockTimeRef.current !== null;
     if (isW) return waitingBlockTimeRef.current!;
 
-    const now = performance.now();
+    const nowNow = performance.now();
+    // Use native OS hardware event timestamp (TouchEvent / PointerEvent / KeyboardEvent / MIDIMessageEvent)
+    // when available to bypass main-thread frame rendering delay on mobile & low-end devices.
+    const rawEvtTime = (typeof window !== "undefined" && (window.event as Event | undefined)?.timeStamp) || 0;
+    const now = (rawEvtTime > 0 && nowNow >= rawEvtTime && nowNow - rawEvtTime < 150) ? rawEvtTime : nowNow;
+
     const currentPlaybackTempoMultiplier = playbackTempoMultiplierRef.current;
-    const elapsedReal = now - performanceStartTimeRef.current;
+    const elapsedReal = getSyncedElapsedRealMs(now);
 
     // We must handle the case where conceptualMusicalTime was calculated at the start of the frame
     // This is essentially doing the same math as conceptualMusicalTime but with "current" now
@@ -5389,6 +5727,18 @@ const AppContent: React.FC = () => {
       const notes =
         notesForGameRef.current.length > 0 ? notesForGameRef.current : notesForGame;
 
+      const isDrum = gameSettingsRef.current?.instrumentMode === "drum";
+      const inputPadId = isDrum ? midiToDrumPadIdMap.get(midi) : undefined;
+      const isHiHatFootInput = isDrum && (midi === 44 || inputPadId === "hihat_foot");
+
+      const isDrumPadMatch = (inpPad: string | undefined, tgtPad: string | undefined): boolean => {
+        if (!inpPad || !tgtPad) return false;
+        if (inpPad === tgtPad) return true;
+        // Striking hihat pad matches any hihat note (42 closed, 46 open, 44 pedal)
+        if (inpPad === "hihat" && tgtPad === "hihat_foot") return true;
+        return false;
+      };
+
       // In Wait Mode, we don't strictly use the offset for hit detection validity in the same way
       // because the game is paused waiting for the specific note.
       // However, visual feedback logic or scoring (if added later for wait mode) might use it.
@@ -5398,11 +5748,10 @@ const AppContent: React.FC = () => {
         const wn = notes.filter((n) => waitingIds.has(n.noteId));
 
         let m: MidiNotePlaybackItem | undefined;
-        if (gameSettingsRef.current?.instrumentMode === "drum") {
-          const inputPadId = midiToDrumPadIdMap.get(midi);
+        if (isDrum) {
           m = wn.find((n) => {
             const targetPadId = midiToDrumPadIdMap.get(n.midi);
-            return targetPadId !== undefined && targetPadId === inputPadId;
+            return isDrumPadMatch(inputPadId, targetPadId);
           });
         } else if (isAudioInputEnabledRef.current) {
           // v2 scoring: octave-insensitive
@@ -5413,8 +5762,12 @@ const AppContent: React.FC = () => {
           m = wn.find((n) => n.midi === midi);
         }
 
+        const isNonStopActive =
+          (gameSettingsRef.current?.isNonStop ?? false) ||
+          (gameSettingsRef.current?.waitMode || "strict") === "retical" ||
+          (gameSettingsRef.current?.waitMode || "strict") === "off";
+
         if (waitMode === "strict") {
-          // If the note being pressed is wrong or already hit, simply ignore
           if (m) {
             setPerfectCount((p) => p + 1);
             perfectCountRef.current += 1;
@@ -5423,6 +5776,15 @@ const AppContent: React.FC = () => {
             hitNoteIdsRef.current.add(m.noteId);
             changeHp(4.0);
             visuallySatisfyNote(m);
+            setCombo((p) => {
+              const next = p + 1;
+              if (next > maxComboRef.current) {
+                setMaxCombo(next);
+                maxComboRef.current = next;
+              }
+              return next;
+            });
+            comboRef.current += 1;
             playerInputTimesRef.current.push(performance.now());
             if (firstInputRealTimeRef.current === null)
               firstInputRealTimeRef.current = performance.now();
@@ -5439,9 +5801,25 @@ const AppContent: React.FC = () => {
             });
             updateNotesCurrentlyWaitingFor(remainingMidis);
 
+            setLastJudgment("hit");
+            lastJudgmentRef.current = "hit";
+
             if (newWaitingIds.size === 0) resumePlaybackFromWait();
           } else {
-            // Ignore wrong notes to prevent locking/errors in strict mode
+            // If playing drum and pressing hi-hat foot pedal (44), it serves as a pedal modifier to close the hihat.
+            // If the song doesn't have an explicit pedal chick note, do not penalize as an error
+            if (isHiHatFootInput) {
+              return;
+            }
+            // Error when pressing other than midi note in wait mode (eror=0, hit=1)
+            setErrorCount((p) => p + 1);
+            errorCountRef.current += 1;
+            changeHp(-4.0);
+            setCombo(0);
+            comboRef.current = 0;
+            setLastJudgment(isNonStopActive ? "miss" : "error");
+            lastJudgmentRef.current = isNonStopActive ? "miss" : "error";
+            // In strict mode, do not resume: keep waiting for the correct note
           }
         } else {
           if (m) {
@@ -5452,13 +5830,32 @@ const AppContent: React.FC = () => {
             hitNoteIdsRef.current.add(m.noteId);
             changeHp(4.0);
             visuallySatisfyNote(m);
+            setCombo((p) => {
+              const next = p + 1;
+              if (next > maxComboRef.current) {
+                setMaxCombo(next);
+                maxComboRef.current = next;
+              }
+              return next;
+            });
+            comboRef.current += 1;
             playerInputTimesRef.current.push(performance.now());
             if (firstInputRealTimeRef.current === null)
               firstInputRealTimeRef.current = performance.now();
             lastInputRealTimeRef.current = performance.now();
+            setLastJudgment("hit");
+            lastJudgmentRef.current = "hit";
           } else {
+            if (isHiHatFootInput) {
+              return;
+            }
             setErrorCount((p) => p + 1);
             errorCountRef.current += 1;
+            changeHp(-4.0);
+            setCombo(0);
+            comboRef.current = 0;
+            setLastJudgment(isNonStopActive ? "miss" : "error");
+            lastJudgmentRef.current = isNonStopActive ? "miss" : "error";
           }
           resumePlaybackFromWait();
         }
@@ -5477,24 +5874,18 @@ const AppContent: React.FC = () => {
         for (const n of search) {
           // Adjust judgment calculation: 
           // noteOffsetMs is the physical hardware/device input delay in real milliseconds.
-          // Scaled to musical time: (noteOffsetMs * currentMultiplier).
           // Real physical difference in ms between tap and note:
-          const realOffsetMs = noteInputOffsetMs(n.timeMs, inputTime, currentMultiplier, noteOffsetMsRef.current);
+          const effectiveNoteOffset = noteOffsetMsRef.current;
+          const realOffsetMs = noteInputOffsetMs(n.timeMs, inputTime, currentMultiplier, effectiveNoteOffset);
 
           // Optimization: Skip notes more than 2.5 real seconds away
           if (Math.abs(realOffsetMs) > 2500)
             continue;
 
           let midiMatch = false;
-          if (gameSettingsRef.current?.instrumentMode === "drum") {
-            const inputPadId = midiToDrumPadIdMap.get(midi);
+          if (isDrum) {
             const targetPadId = midiToDrumPadIdMap.get(n.midi);
-
-            if (targetPadId !== undefined && targetPadId === inputPadId) {
-              midiMatch = true;
-            } else {
-              midiMatch = false;
-            }
+            midiMatch = isDrumPadMatch(inputPadId, targetPadId);
           } else if (isAudioInputEnabledRef.current) {
             midiMatch = n.midi % 12 === midi % 12;
           } else {
@@ -5515,9 +5906,32 @@ const AppContent: React.FC = () => {
 
         // Use the calculated windows for judgment
         if (best) {
+          const isNonStopActive =
+            (gameSettingsRef.current?.isNonStop ?? false) ||
+            (gameSettingsRef.current?.waitMode || "strict") === "retical" ||
+            (gameSettingsRef.current?.waitMode || "strict") === "off";
+
           if (min <= goodWindow) {
             if (!hitNoteIdsRef.current.has(best.noteId)) {
-              if (min <= perfectWindow) {
+              if (!isNonStopActive) {
+                // Mode selain nonstop: hanya hit dan miss
+                setPerfectCount((p) => p + 1);
+                perfectCountRef.current += 1;
+                setHitCount((p) => p + 1);
+                hitCountRef.current += 1;
+                changeHp(4.0);
+                setCombo((p) => {
+                  const next = p + 1;
+                  if (next > maxComboRef.current) {
+                    setMaxCombo(next);
+                    maxComboRef.current = next;
+                  }
+                  return next;
+                });
+                comboRef.current += 1;
+                setLastJudgment("hit");
+                lastJudgmentRef.current = "hit";
+              } else if (min <= perfectWindow) {
                 setPerfectCount((p) => p + 1);
                 perfectCountRef.current += 1;
                 setHitCount((p) => p + 1);
@@ -5583,6 +5997,9 @@ const AppContent: React.FC = () => {
               satisfyUpcomingNote(best);
             }
           } else {
+            if (isHiHatFootInput) {
+              return;
+            }
             // min > goodWindow - Check if it's within 500ms for a 'miss' judgment or just an error
             if (min <= 500) {
               const currentWaitMode = gameSettingsRef.current?.waitMode || waitMode;
@@ -5592,26 +6009,31 @@ const AppContent: React.FC = () => {
                   setMissCount((p) => p + 1);
                   missCountRef.current += 1;
                   changeHp(-10.0);
-                  setLastHitOffset(bestOffset);
-
-                  // NEW: Update session average offset (throttled to avoid re-rendering every hit)
-                  totalSessionOffsetSumRef.current += bestOffset;
-                  totalSessionHitCountForOffsetRef.current += 1;
-                  const nowRealTime = performance.now();
-                  if (nowRealTime - lastAvgOffsetUpdateRef.current > 250) {
-                    const newAvg = totalSessionOffsetSumRef.current / totalSessionHitCountForOffsetRef.current;
-                    setUserAverageOffset(newAvg);
-                    lastAvgOffsetUpdateRef.current = nowRealTime;
+                  if (isNonStopActive) {
+                    setLastHitOffset(bestOffset);
+                    // NEW: Update session average offset (throttled to avoid re-rendering every hit)
+                    totalSessionOffsetSumRef.current += bestOffset;
+                    totalSessionHitCountForOffsetRef.current += 1;
+                    const nowRealTime = performance.now();
+                    if (nowRealTime - lastAvgOffsetUpdateRef.current > 250) {
+                      const newAvg = totalSessionOffsetSumRef.current / totalSessionHitCountForOffsetRef.current;
+                      setUserAverageOffset(newAvg);
+                      lastAvgOffsetUpdateRef.current = nowRealTime;
+                    }
                   }
 
                   setCombo(0);
                   comboRef.current = 0;
-                  setLastJudgment("miss");
-                  lastJudgmentRef.current = "miss";
+                  const finalJ = !isNonStopActive ? "error" : "miss";
+                  setLastJudgment(finalJ);
+                  lastJudgmentRef.current = finalJ;
                   hitNoteIdsRef.current.add(best.noteId);
                 }
               }
             } else {
+              if (isHiHatFootInput) {
+                return;
+              }
               // Rule: spam/extra press when too far from any note
               const isNonStop =
                 (gameSettingsRef.current?.isNonStop ?? false) ||
@@ -5620,6 +6042,11 @@ const AppContent: React.FC = () => {
               if (!isNonStop) {
                 setErrorCount((p) => p + 1);
                 errorCountRef.current += 1;
+                changeHp(-4.0);
+                setCombo(0);
+                comboRef.current = 0;
+                setLastJudgment("error");
+                lastJudgmentRef.current = "error";
               }
             }
           }
@@ -5631,6 +6058,9 @@ const AppContent: React.FC = () => {
             firstInputRealTimeRef.current = performance.now();
           lastInputRealTimeRef.current = performance.now();
         } else {
+          if (isHiHatFootInput) {
+            return;
+          }
           // No 'best' note found at all - Count as error if not in Non-Stop mode
           const isNonStop =
             (gameSettingsRef.current?.isNonStop ?? false) ||
@@ -5639,6 +6069,11 @@ const AppContent: React.FC = () => {
           if (!isNonStop) {
             setErrorCount((p) => p + 1);
             errorCountRef.current += 1;
+            changeHp(-4.0);
+            setCombo(0);
+            comboRef.current = 0;
+            setLastJudgment("error");
+            lastJudgmentRef.current = "error";
           }
         }
       }
@@ -5845,6 +6280,7 @@ const AppContent: React.FC = () => {
         instrumentMode: "piano",
         zoomDirection: "normal",
         drumTyperPadOpacity: 1,
+        accuracyLevel: 3,
       };
       setMetronomeMode("off");
       setGameSettings(finalSettings);
@@ -5956,6 +6392,7 @@ const AppContent: React.FC = () => {
         instrumentMode: "piano",
         zoomDirection: "normal",
         drumTyperPadOpacity: 1,
+        accuracyLevel: 3,
       };
       setGameSettings(finalSettings);
       gameSettingsRef.current = finalSettings;
@@ -6104,7 +6541,7 @@ const AppContent: React.FC = () => {
 
       handleUiKeyPress(pad.name, midiNote);
     },
-    [handleUiKeyPress, userActiveMidiNotes],
+    [handleUiKeyPress],
   );
 
   const handleDrumPadUp = useCallback(
@@ -6117,7 +6554,10 @@ const AppContent: React.FC = () => {
         isHiHatFootPressedRef.current = false;
       }
 
-      const midiNote = pad.midiNotes[0];
+      let midiNote = pad.midiNotes[0];
+      if (padId === "hihat") {
+        midiNote = isHiHatFootPressedRef.current ? 42 : 46;
+      }
       handleUiKeyRelease(pad.name, midiNote);
     },
     [handleUiKeyRelease],
@@ -6158,8 +6598,9 @@ const AppContent: React.FC = () => {
       setCurrentOnlineSongId(id || null);
       setIsCurrentSongRanked(r || null);
       setCurrentMidiLink(mLink || null);
-      setCurrentMidiOffset(mOffset || null);
-      setBackingTrackOffset(mOffset || 0);
+      const parsedOffset = (mOffset !== null && mOffset !== undefined && !isNaN(Number(mOffset))) ? Number(mOffset) : null;
+      setCurrentMidiOffset(parsedOffset);
+      setBackingTrackOffset(parsedOffset ?? 0);
       setBackingTrackFile(null);
       setCurrentSongBackgroundUrl(bgUrl || null);
       setCurrentSongAccuracyLevel(accLevel || null);
@@ -6260,21 +6701,32 @@ const AppContent: React.FC = () => {
       setBarLines(parsed.barLinesMs || []);
       await preloadSamplesForSong(parsed.notes);
 
-      // Start the game with calibration settings
+      // Start the game with calibration settings (Accuracy Level 3 for comfortable timing)
       await handleStartGame({
         waitMode: "off",
         playbackTempoMultiplier: 1,
         practiceHand: "both",
-        noteToleranceMs: 150,
-        accuracyLevel: 5,
+        noteToleranceMs: 280,
+        accuracyLevel: 3,
         isNonStop: true,
         isHpEnabled: false,
         instrumentMode: instrumentMode,
+        isCalibrationMode: true,
       });
     } catch (e) {
       console.error("Calibration load error:", e);
       calibrationAutoplayPendingRef.current = false;
-      alert("Error starting calibration. Please make sure public/sounds/offset.mid is accessible.");
+      fileRef.current = null;
+      notesForGameRef.current = [];
+      setPlaybackNotes([]);
+      setCurrentFileName(null);
+      setCurrentOnlineSongId(null);
+      const calibErrMsg = appLanguage === 'id'
+        ? "Gagal memulai kalibrasi. Pastikan berkas public/sounds/offset.mid dapat diakses."
+        : appLanguage === 'es'
+        ? "Error al iniciar la calibración. Asegúrese de que public/sounds/offset.mid esté accesible."
+        : "Error starting calibration. Please make sure public/sounds/offset.mid is accessible.";
+      alert(calibErrMsg);
       isCalibratingRef.current = false;
       setIsCalibrating(false);
       // Restore previous metronome mode on error
@@ -6325,6 +6777,9 @@ const AppContent: React.FC = () => {
 
   const handleMidiMessage = useCallback(
     (e: MIDIMessageEvent) => {
+      // In Piano mode, MIDI input is only allowed in 'piano' gameplay style (disabled in 'computer' style)
+      if (instrumentMode === "piano" && gameplayStyle === "computer") return;
+
       if (viewMode === "qwerty_mania") return;
 
       // Drum Mode MIDI restriction: If in drum mode and input mode is non-midi, ignore MIDI
@@ -6588,6 +7043,9 @@ const AppContent: React.FC = () => {
       }
 
       // If in piano mode but not using computer mapping, we use the note-based mapping
+      // In Piano mode, computer keyboard is only allowed in 'computer' gameplay style
+      if (instrumentMode === "piano" && gameplayStyle === "piano") return;
+
       // But we must check if we should return early for drum mode
       if (instrumentMode === "drum" && drumInputMode === "midi") return;
 
@@ -6691,6 +7149,9 @@ const AppContent: React.FC = () => {
 
   const handleQwertyKeyUp = useCallback(
     (e: KeyboardEvent) => {
+      // In Piano mode, computer keyboard is only allowed in 'computer' gameplay style
+      if (instrumentMode === "piano" && gameplayStyle === "piano") return;
+
       // Drum Mode Non-MIDI restriction: If in drum mode and input mode is midi, ignore keyboard
       if (instrumentMode === "drum" && drumInputMode === "midi") return;
 
@@ -7070,7 +7531,13 @@ const AppContent: React.FC = () => {
       });
       const midiArray = midi.toArray();
       if (midiArray.length === 0) {
-        alert("No notes recorded to save.");
+        alert(
+          appLanguage === 'id'
+            ? "Tidak ada nada yang terekam untuk disimpan."
+            : appLanguage === 'es'
+            ? "No hay notas grabadas para guardar."
+            : "No notes recorded to save."
+        );
         return;
       }
       const blob = new Blob([midiArray as any], { type: "audio/midi" });
@@ -7085,7 +7552,13 @@ const AppContent: React.FC = () => {
       setRecordedNotes([]);
       setShowSaveButton(false);
     } catch (e) {
-      alert("Failed to generate MIDI file.");
+      alert(
+        appLanguage === 'id'
+          ? "Gagal membuat berkas MIDI."
+          : appLanguage === 'es'
+          ? "Error al generar el archivo MIDI."
+          : "Failed to generate MIDI file."
+      );
     }
   }, [
     recordedNotes,
@@ -7294,9 +7767,14 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const previousScreen = prevScreenRef.current;
     prevScreenRef.current = currentScreen;
+
+    if (previousScreen === 'inGame' && currentScreen !== 'inGame') {
+      void uploadSessionStats();
+    }
+
     if (previousScreen === 'settings' && currentScreen !== 'settings') handleExitSettingsPreview();
     else if (currentScreen === 'settings' && previousScreen !== 'settings') void handleEnterSettingsPreview();
-  }, [currentScreen, handleEnterSettingsPreview, handleExitSettingsPreview]);
+  }, [currentScreen, handleEnterSettingsPreview, handleExitSettingsPreview, uploadSessionStats]);
   useEffect(() => {
     if (currentScreen === 'settings' && isSettingsPreviewActiveRef.current && settingsPreviewReady && playbackNotes.length > 0 && !isPlayingRef.current) {
       void handlePlay();
@@ -7351,15 +7829,29 @@ const AppContent: React.FC = () => {
         previousMetronomeModeRef.current = null;
       }
 
-      // Clean up the loaded calibration song and MIDI states
+      // Clean up the loaded calibration song and MIDI states completely
+      fileRef.current = null;
+      notesForGameRef.current = [];
       setPlaybackNotes([]);
       setCurrentFileName(null);
+      setCurrentOnlineSongId(null);
       setAnalysisResult(null);
       setInitialTimeSignature(DEFAULT_TIME_SIGNATURE);
       setInitialKeySignature(DEFAULT_KEY_SIGNATURE);
       setCurrentTempoBpm(null);
       setTempoEvents([]);
       setSignatureEvents([]);
+      setBarLines([]);
+      clearScheduledNotes();
+      clearScheduledMetronomeSounds();
+      hitNoteIdsRef.current.clear();
+      presatisfiedNoteIdsRef.current.clear();
+      noteJudgmentsRef.current.clear();
+      scheduledAutoplayNoteIdsRef.current.clear();
+      currentTimeRef.current = 0;
+      pausedMusicalTimeRef.current = 0;
+      setMusicalCurrentTimeMs(0);
+      setSettingsReturnScreen("songSelection");
 
       setCurrentScreen("settings");
       return;
@@ -7563,57 +8055,37 @@ const AppContent: React.FC = () => {
         const source = context.createMediaStreamSource(stream);
         audioSourceRef.current = source;
 
-        // Create channel splitter for dual-channel processing
-        const splitter = context.createChannelSplitter(2);
-        source.connect(splitter);
+        // Pure Pitch Detection setup: 1 single lightweight AnalyserNode (2048 buffer)
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 2048;
+        source.connect(analyser);
 
-        const analysers: AnalyserNode[] = [];
-        const numChannels =
-          stream.getAudioTracks()[0]?.getSettings().channelCount || 1;
-
-        // Create an analyser for each channel (up to 2) with 8192 FFT size
-        for (let i = 0; i < Math.min(numChannels, 2); i++) {
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 8192;
-          analyser.smoothingTimeConstant = 0.04;
-          splitter.connect(analyser, i);
-          analysers.push(analyser);
-        }
-
-        // Fallback if only 1 channel is available
-        if (analysers.length === 0) {
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 8192;
-          analyser.smoothingTimeConstant = 0.04;
-          source.connect(analyser);
-          analysers.push(analyser);
-        }
-
-        analyserRef.current = analysers[0]; // Keep reference to first one for legacy code if any
+        analyserRef.current = analyser;
         acousticPianoServiceRef.current = new AcousticPianoService(
-          analysers,
+          analyser,
           context,
         );
 
         const processPitch = () => {
           if (!acousticPianoServiceRef.current) return;
 
-          const detectedNotes = acousticPianoServiceRef.current.detectPitch(
-            micThresholdsRef.current,
-          );
-          const { on, off } =
-            acousticPianoServiceRef.current.updateNotes(detectedNotes);
+          const service = acousticPianoServiceRef.current;
+          const detectedNotes = service.detectPitch(micThresholdsRef.current);
+          const { on, off } = service.updateNotes(detectedNotes);
 
-          on.forEach((midi) => {
-            const keyDef = midiNoteToKeyDefMap.get(midi);
-            if (keyDef)
-              handleUiKeyPressRef.current(keyDef.name, keyDef.midiNote);
-          });
-
+          // Process releases first so rapid re-strikes end up pressed
           off.forEach((midi) => {
+            micActiveNotesRef.current.delete(midi);
             const keyDef = midiNoteToKeyDefMap.get(midi);
             if (keyDef)
               handleUiKeyReleaseRef.current(keyDef.name, keyDef.midiNote);
+          });
+
+          on.forEach((midi) => {
+            micActiveNotesRef.current.add(midi);
+            const keyDef = midiNoteToKeyDefMap.get(midi);
+            if (keyDef)
+              handleUiKeyPressRef.current(keyDef.name, keyDef.midiNote);
           });
 
           pitchDetectionRequestRef.current =
@@ -7675,6 +8147,13 @@ const AppContent: React.FC = () => {
           t = t.parentElement;
         }
         const isInteractionNeeded = await initializeAudioContext();
+        // Skip UI click sound if opted out via data-no-ui-sound attribute (e.g. Ear Training & Perfect Pitch)
+        if (
+          t?.closest?.('[data-no-ui-sound]') ||
+          (e.target as HTMLElement | null)?.closest?.('[data-no-ui-sound]')
+        ) {
+          return;
+        }
         if (screenAtClick === "inGame" || screenAtClick === "midiEditor") {
           if (isPlayingRef.current && isInteractionNeeded) {
             if (audioRef.current && audioRef.current.paused)
@@ -7723,7 +8202,6 @@ const AppContent: React.FC = () => {
             src={gameSettings.backingTrack.url}
             preload="auto"
             onLoadedMetadata={(e) => {
-              connectBackingAudio(e.currentTarget);
               applyAudioPlaybackRate(e.currentTarget, playbackTempoMultiplierRef.current);
               if (!isPlayingRef.current) {
                 const targetSec = getAudioStartTime(
@@ -7750,7 +8228,6 @@ const AppContent: React.FC = () => {
               }
             }}
             onPlay={(e) => {
-              connectBackingAudio(e.currentTarget);
               applyAudioPlaybackRate(e.currentTarget, playbackTempoMultiplierRef.current);
               if (backingTrackStatus !== 'playing') setBackingTrackStatus('playing');
             }}
@@ -7791,11 +8268,11 @@ const AppContent: React.FC = () => {
       {currentScreen === "settings" &&
         isSettingsPreviewActiveRef.current &&
         playbackNotes.length > 0 && (
-          <div className="absolute inset-0 z-0">
-            <div className="absolute inset-0 z-0">
-              <div className="absolute top-0 left-0 right-0 z-[60] pointer-events-none">
+          <div className="absolute inset-0 z-0 pointer-events-none select-none">
+            <div className="absolute inset-0 z-0 pointer-events-none select-none">
+              <div className="absolute top-0 left-0 right-0 z-10 pointer-events-none">
                 {playbackNotes.length > 0 && (
-                  <div className="w-full pointer-events-auto">
+                  <div className="w-full pointer-events-none">
                     <ProgressBar
                       currentTimeMs={musicalCurrentTimeMs}
                       totalDurationMs={absoluteEndTimeMs}
@@ -7811,8 +8288,8 @@ const AppContent: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="absolute top-0 left-0 right-0 z-50 flex flex-col pointer-events-none pt-[14px]">
-                <div className="w-full pointer-events-auto">
+              <div className="absolute top-0 left-0 right-0 z-10 flex flex-col pointer-events-none pt-[14px]">
+                <div className="w-full pointer-events-none">
                   {(() => {
                     const accuracyLevel = gameSettings?.accuracyLevel ?? 5;
                     const perfectWindow = 100 + (5 - accuracyLevel) * 20;
@@ -7899,6 +8376,15 @@ const AppContent: React.FC = () => {
                 ref={contentAreaRef}
                 className="w-full h-full flex flex-col justify-end items-center relative overflow-hidden"
               >
+                {instrumentMode === "drum" && viewMode !== "falling" && showDrumPads && (
+                  <div
+                    className="absolute bottom-0 left-0 right-0 bg-slate-950 border-t border-slate-800/80 z-0 pointer-events-none"
+                    style={{
+                      height: "50%",
+                      minHeight: "200px",
+                    }}
+                  />
+                )}
                 <div
                   className="flex flex-col justify-end relative"
                   style={{
@@ -7913,7 +8399,8 @@ const AppContent: React.FC = () => {
                         className="absolute left-0 right-0 z-[70] pointer-events-none text-center select-none"
                         style={{ top: "68px" }}
                       >
-                        <span className={`text-2xl md:text-3xl font-extrabold italic uppercase tracking-wider drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] filter ${displayJudgment.type === 'perfect' ? 'text-yellow-400 font-black' :
+                        <span className={`text-2xl md:text-3xl font-extrabold italic uppercase tracking-wider drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] filter ${displayJudgment.type === 'hit' ? 'text-yellow-400 font-black' :
+                            displayJudgment.type === 'perfect' ? 'text-yellow-400 font-black' :
                             displayJudgment.type === 'great' ? 'text-emerald-400 font-black' :
                               displayJudgment.type === 'good' ? 'text-blue-400 font-black' :
                                 'text-rose-500 font-black'
@@ -7943,6 +8430,7 @@ const AppContent: React.FC = () => {
                         waitMode={waitMode}
                         resolutionScale={resolutionScale}
                         showDynamics={showDynamics}
+                        hasBottomDrumKit={showDrumPads}
                       />
                     ) : instrumentMode === "drum" && viewMode === "drum_mania" ? (
                       <DrumManiaView
@@ -7965,6 +8453,9 @@ const AppContent: React.FC = () => {
                         waitMode={waitMode}
                         resolutionScale={resolutionScale}
                         showDynamics={showDynamics}
+                        showPianoTilesBackground={showPianoTilesBackground}
+                        pianoTilesOpacity={themeSettings.pianoTilesOpacity}
+                        hasBottomDrumKit={showDrumPads}
                       />
                     ) : viewMode === "qwerty_mania" ? (
                       <QwertyManiaView
@@ -7990,10 +8481,15 @@ const AppContent: React.FC = () => {
                         )}
                         activeBpm={activeBpmForDisplay}
                         majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
-                        showOnlyMajorNotes={showOnlyMajorNotes}
+                        showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                         resolutionScale={resolutionScale}
                         waitMode={waitMode}
                         showDynamics={showDynamics}
+                        instrumentMode={instrumentMode}
+                        onPadDown={handleDrumPadDown}
+                        onPadUp={handleDrumPadUp}
+                        onKeyPress={handleUiKeyPress}
+                        onKeyRelease={handleUiKeyRelease}
                       />
                     ) : viewMode === "falling" ? (
                       <FallingNotesArea
@@ -8021,7 +8517,7 @@ const AppContent: React.FC = () => {
                         )}
                         activeTempoBpm={activeBpmForDisplay}
                         majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
-                        showOnlyMajorNotes={showOnlyMajorNotes}
+                        showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                         instrumentMode={instrumentMode}
                         showPianoTilesBackground={showPianoTilesBackground}
                         pianoTilesOpacity={themeSettings.pianoTilesOpacity}
@@ -8052,7 +8548,7 @@ const AppContent: React.FC = () => {
                         hitNoteColor={themeSettings.hitNoteColor}
                         backgroundColor={sheetMusicBackgroundColor}
                         vexFlowData={vexFlowData}
-                        showOnlyMajorNotes={showOnlyMajorNotes}
+                        showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                         noteLabelType={
                           viewMode === "sheet-qwerty" ? "qwerty" : noteLabelType
                         }
@@ -8104,7 +8600,7 @@ const AppContent: React.FC = () => {
                         resolutionScale={resolutionScale}
                         noteLabelType={noteLabelType}
                         showDynamics={showDynamics}
-                        showOnlyMajorNotes={instrumentMode === "drum" ? true : showOnlyMajorNotes}
+                        showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-slate-900">
@@ -8114,7 +8610,7 @@ const AppContent: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  {instrumentMode !== "drum" && (viewMode === "falling" || !hidePianoKeyboardNonFalling) ? (
+                  {instrumentMode !== "drum" && (viewMode === "falling" || showPianoKeyboardNonFalling) ? (
                     <div
                       className="relative flex-shrink-0"
                       style={{
@@ -8146,48 +8642,102 @@ const AppContent: React.FC = () => {
                         waitMode={waitMode}
                         resolutionScale={resolutionScale}
                       />
-                      {showHand3D && noteLabelType === 'fingering' && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
-                      <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
-                        <OffsetIndicator
-                          midiHitTiming={lastHitOffset}
-                          midiHitTimingOffset={noteOffsetMs}
-                          onMidiHitTimingOffsetChange={setNoteOffsetMs}
-                          mp3Offset={userAudioSyncOffset}
-                          onMp3OffsetChange={setUserAudioSyncOffset}
-                          metronomePianoOffset={metronomePianoOffsetMs}
-                          onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
-                          perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
-                          greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
-                          goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
-                        />
-                      </div>
+                      {showHand3D && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
+                      {(gameSettings?.isNonStop ?? false) && (
+                        <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
+                          <OffsetIndicator
+                            midiHitTiming={lastHitOffset}
+                            userAverageOffset={userAverageOffset}
+                            midiHitTimingOffset={noteOffsetMs}
+                            onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                            mp3Offset={userAudioSyncOffset}
+                            onMp3OffsetChange={setUserAudioSyncOffset}
+                            metronomePianoOffset={metronomePianoOffsetMs}
+                            onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                            perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                            greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                            goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                          />
+                        </div>
+                      )}
                       {isSustainPedalActive && (
                         <div
-                          className="absolute bottom-2 right-2 px-3 py-1 bg-yellow-400 text-black text-xs font-bold rounded shadow-lg animate-pulse"
-                          style={{ zIndex: 30 }}
+                          className="absolute -top-7 right-3 px-2.5 py-0.5 bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-md shadow-md border border-amber-300 pointer-events-none flex items-center gap-1.5"
+                          style={{ zIndex: 35 }}
                           aria-live="polite"
                         >
-                          SUSTAIN
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-ping" />
+                          <span>SUSTAIN</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : instrumentMode === "drum" && viewMode !== "falling" && showDrumPads ? (
+                    <div
+                      className="relative flex-shrink-0 w-full bg-slate-950 border-t border-slate-800/80 z-10 shadow-2xl touch-none select-none"
+                      style={{
+                        height: "50%",
+                        minHeight: "200px",
+                        touchAction: "none",
+                      }}
+                    >
+                      <DrumView
+                        currentTimeMs={musicalCurrentTimeMs}
+                        playbackData={notesForGame}
+                        activePlaybackNotes={activePlaybackNotesInfo}
+                        userActiveKeys={userActiveMidiNotes}
+                        noteSpeedMultiplier={noteSpeedMultiplier}
+                        drumInputMode={drumInputMode}
+                        onPadDown={handleDrumPadDown}
+                        onPadUp={handleDrumPadUp}
+                        themeSettings={themeSettings}
+                        zoomDirection={zoomDirection}
+                        zoomScale={zoomScale}
+                        isPaused={!isPlaying}
+                        onSeek={handleSeek}
+                        drumTyperPadOpacity={drumTyperPadOpacity}
+                        waitMode={waitMode}
+                        resolutionScale={resolutionScale}
+                        showDynamics={showDynamics}
+                        showApproachCircles={false}
+                      />
+                      {Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
+                        <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
+                          <OffsetIndicator
+                            midiHitTiming={lastHitOffset}
+                            userAverageOffset={userAverageOffset}
+                            midiHitTimingOffset={noteOffsetMs}
+                            onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                            mp3Offset={userAudioSyncOffset}
+                            onMp3OffsetChange={setUserAudioSyncOffset}
+                            metronomePianoOffset={metronomePianoOffsetMs}
+                            onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                            perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                            greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                            goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                          />
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="absolute bottom-0 left-0 right-0 h-0 z-50 pointer-events-none">
-                      <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center pointer-events-auto">
-                        <OffsetIndicator
-                          midiHitTiming={lastHitOffset}
-                          midiHitTimingOffset={noteOffsetMs}
-                          onMidiHitTimingOffsetChange={setNoteOffsetMs}
-                          mp3Offset={userAudioSyncOffset}
-                          onMp3OffsetChange={setUserAudioSyncOffset}
-                          metronomePianoOffset={metronomePianoOffsetMs}
-                          onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
-                          perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
-                          greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
-                          goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
-                        />
+                    Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
+                      <div className="absolute bottom-0 left-0 right-0 h-0 z-10 pointer-events-none">
+                        <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center pointer-events-none">
+                          <OffsetIndicator
+                            midiHitTiming={lastHitOffset}
+                            userAverageOffset={userAverageOffset}
+                            midiHitTimingOffset={noteOffsetMs}
+                            onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                            mp3Offset={userAudioSyncOffset}
+                            onMp3OffsetChange={setUserAudioSyncOffset}
+                            metronomePianoOffset={metronomePianoOffsetMs}
+                            onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                            perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                            greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                            goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                          />
+                        </div>
                       </div>
-                    </div>
+                    )
                   )}
                 </div>
               </div>
@@ -8195,25 +8745,42 @@ const AppContent: React.FC = () => {
           </div>
         )}
       {currentScreen === "mainMenu" && (
-        <MainMenu
-          onPlay={() => setCurrentScreen("songSelection")}
-          onLearnMode={() => {
-            setIsLearnModeActive(true);
-            isLearnModeActiveRef.current = true;
-            setCurrentScreen("learnMode");
-          }}
-          onSettings={() => {
-            setSettingsScrollTarget(undefined);
-            setCurrentScreen("settings");
-          }}
-          onSocial={() => setCurrentScreen("leaderboard")}
-          onOpenLoginModal={() => setIsAuthModalOpen(true)}
-          onOpenAccountModal={() => setIsAccountModalOpen(true)}
-          onNavigate={setCurrentScreen}
-          instrumentMode={instrumentMode}
-          onInstrumentModeChange={handleInstrumentModeChange}
-          appLanguage={appLanguage}
-        />
+        <>
+          <MainMenu
+            onPlay={() => {
+              requestAppFullscreen();
+              setCurrentScreen("songSelection");
+            }}
+            onLearnMode={() => {
+              requestAppFullscreen();
+              setIsLearnModeActive(true);
+              isLearnModeActiveRef.current = true;
+              setCurrentScreen("learnMode");
+            }}
+            onSettings={() => {
+              requestAppFullscreen();
+              setSettingsReturnScreen("mainMenu");
+              setSettingsScrollTarget(undefined);
+              setCurrentScreen("settings");
+            }}
+            onSocial={() => {
+              requestAppFullscreen();
+              setCurrentScreen("leaderboard");
+            }}
+            onOpenLoginModal={() => setIsAuthModalOpen(true)}
+            onOpenAccountModal={() => setIsAccountModalOpen(true)}
+            onNavigate={(screen) => {
+              if (screen !== "mainMenu") {
+                requestAppFullscreen();
+              }
+              setCurrentScreen(screen);
+            }}
+            instrumentMode={instrumentMode}
+            onInstrumentModeChange={handleInstrumentModeChange}
+            appLanguage={appLanguage}
+          />
+          <InstallAppPrompt appLanguage={appLanguage} />
+        </>
       )}
       {currentScreen === "leaderboard" && (
         <Leaderboard
@@ -8223,6 +8790,7 @@ const AppContent: React.FC = () => {
             setCurrentScreen("songSelection");
           }}
           instrumentMode={instrumentMode}
+          appLanguage={appLanguage}
         />
       )}
       {currentScreen === "songSelection" && (
@@ -8269,8 +8837,9 @@ const AppContent: React.FC = () => {
         <ModeSelection
           onStartGame={handleStartGame}
           onBack={() => setCurrentScreen(isLearnModeActiveRef.current ? "learnMode" : "songSelection")}
-          onOpenSettings={() => {
-            setSettingsScrollTarget("note-offset-section");
+          onOpenSettings={(targetSection?: any) => {
+            setSettingsReturnScreen("modeSelection");
+            setSettingsScrollTarget(typeof targetSection === 'string' ? targetSection : undefined);
             setCurrentScreen("settings");
           }}
           analysisResult={analysisResult}
@@ -8293,13 +8862,23 @@ const AppContent: React.FC = () => {
           userAudioSyncOffset={userAudioSyncOffset}
           onUserAudioSyncOffsetChange={setUserAudioSyncOffset}
           appLanguage={appLanguage}
+          showHand3D={showHand3D}
+          onShowHand3DChange={(show) => {
+            setShowHand3D(show);
+            if (show && noteLabelType !== 'fingering') setNoteLabelType('fingering');
+          }}
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
+          noteLabelType={noteLabelType}
+          onNoteLabelTypeChange={setNoteLabelType}
+          gameplayStyle={gameplayStyle}
         />
       )}
       {currentScreen === "settings" && (
         <div
-          className="fixed inset-0 bg-transparent flex items-center justify-center z-40 p-4"
+          className="fixed inset-0 bg-black/25 flex items-center justify-center z-[80] p-4 pointer-events-auto"
           onClick={(e) =>
-            e.target === e.currentTarget && setCurrentScreen("mainMenu")
+            e.target === e.currentTarget && setCurrentScreen(settingsReturnScreen)
           }
         >
           <Settings
@@ -8310,8 +8889,11 @@ const AppContent: React.FC = () => {
             fingeringPreferences={fingeringPreferences}
             onFingeringPreferencesChange={setFingeringPreferences}
             showHand3D={showHand3D}
-            onShowHand3DChange={setShowHand3D}
-            onBack={() => setCurrentScreen("mainMenu")}
+            onShowHand3DChange={(show) => {
+              setShowHand3D(show);
+              if (show && noteLabelType !== 'fingering') setNoteLabelType('fingering');
+            }}
+            onBack={() => setCurrentScreen(settingsReturnScreen)}
             onStartCalibration={handleStartCalibration}
             initialScrollTarget={settingsScrollTarget}
             midiAccessStatus={midiAccessStatus}
@@ -8336,7 +8918,7 @@ const AppContent: React.FC = () => {
             onGameplayStyleChange={setGameplayStyle}
             noteLabelType={noteLabelType}
             onNoteLabelTypeChange={setNoteLabelType}
-            showOnlyMajorNotes={showOnlyMajorNotes}
+            showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
             onShowOnlyMajorNotesChange={setShowOnlyMajorNotes}
             showQwertyShortcuts={showQwertyShortcuts}
             onShowQwertyShortcutsChange={setShowQwertyShortcuts}
@@ -8401,8 +8983,10 @@ const AppContent: React.FC = () => {
             onDrumMappingChange={setDrumMapping}
             metronomeBuffers={metronomeBuffersRef.current}
             audioContext={audioContextRef.current}
-            hidePianoKeyboardNonFalling={hidePianoKeyboardNonFalling}
-            onHidePianoKeyboardNonFallingChange={setHidePianoKeyboardNonFalling}
+            showPianoKeyboardNonFalling={showPianoKeyboardNonFalling}
+            onShowPianoKeyboardNonFallingChange={setShowPianoKeyboardNonFalling}
+            showDrumPads={showDrumPads}
+            onShowDrumPadsChange={setShowDrumPads}
             showDynamics={showDynamics}
             onShowDynamicsChange={setShowDynamics}
           />
@@ -8447,8 +9031,9 @@ const AppContent: React.FC = () => {
       {currentScreen === "midiEditor" && (
         <MidiEditor
           initialMidiFile={editorMidiFile}
-          initialBackingTrackOffset={currentMidiOffset || 0}
+          initialBackingTrackOffset={currentMidiOffset ?? 0}
           onOpenSettings={() => {
+            setSettingsReturnScreen("midiEditor");
             setSettingsScrollTarget("note-offset-section");
             setCurrentScreen("settings");
           }}
@@ -8725,6 +9310,15 @@ const AppContent: React.FC = () => {
           >
             {/* TopBar overlay trigger removed, now handled by TopBar component internally */}
             <>
+              {instrumentMode === "drum" && viewMode !== "falling" && showDrumPads && (
+                <div
+                  className="absolute bottom-0 left-0 right-0 bg-slate-950 border-t border-slate-800/80 z-0 pointer-events-none"
+                  style={{
+                    height: "50%",
+                    minHeight: "200px",
+                  }}
+                />
+              )}
               <div
                 className="flex flex-col justify-end relative"
                 style={{
@@ -8739,7 +9333,8 @@ const AppContent: React.FC = () => {
                       className="absolute left-0 right-0 z-[70] pointer-events-none text-center select-none"
                       style={{ top: "68px" }}
                     >
-                      <span className={`text-2xl md:text-3xl font-extrabold italic uppercase tracking-wider drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] filter ${displayJudgment.type === 'perfect' ? 'text-yellow-400 font-black' :
+                      <span className={`text-2xl md:text-3xl font-extrabold italic uppercase tracking-wider drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] filter ${displayJudgment.type === 'hit' ? 'text-yellow-400 font-black' :
+                          displayJudgment.type === 'perfect' ? 'text-yellow-400 font-black' :
                           displayJudgment.type === 'great' ? 'text-emerald-400 font-black' :
                             displayJudgment.type === 'good' ? 'text-blue-400 font-black' :
                               'text-rose-500 font-black'
@@ -8776,6 +9371,8 @@ const AppContent: React.FC = () => {
                       pianoTilesOpacity={themeSettings.pianoTilesOpacity}
                       waitMode={waitMode}
                       resolutionScale={resolutionScale}
+                      showDynamics={showDynamics}
+                      hasBottomDrumKit={showDrumPads}
                     />
                   ) : isFreePlayMode &&
                     instrumentMode === "drum" &&
@@ -8909,6 +9506,8 @@ const AppContent: React.FC = () => {
                       pianoTilesOpacity={themeSettings.pianoTilesOpacity}
                       waitMode={waitMode}
                       resolutionScale={resolutionScale}
+                      showDynamics={showDynamics}
+                      hasBottomDrumKit={showDrumPads}
                     />
                   ) : viewMode === "qwerty_mania" ? (
                     <QwertyManiaView
@@ -8936,10 +9535,15 @@ const AppContent: React.FC = () => {
                       )}
                       activeBpm={activeBpmForDisplay}
                       majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
-                      showOnlyMajorNotes={showOnlyMajorNotes}
+                      showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       resolutionScale={resolutionScale}
                       waitMode={waitMode}
                       showDynamics={showDynamics}
+                      instrumentMode={instrumentMode}
+                      onPadDown={handleDrumPadDown}
+                      onPadUp={handleDrumPadUp}
+                      onKeyPress={handleUiKeyPress}
+                      onKeyRelease={handleUiKeyRelease}
                     />
                   ) : viewMode === "falling" ? (
                     <FallingNotesArea
@@ -8967,7 +9571,7 @@ const AppContent: React.FC = () => {
                       )}
                       activeTempoBpm={activeBpmForDisplay}
                       majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
-                      showOnlyMajorNotes={showOnlyMajorNotes}
+                      showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       instrumentMode={instrumentMode}
                       showPianoTilesBackground={showPianoTilesBackground}
                       pianoTilesOpacity={themeSettings.pianoTilesOpacity}
@@ -8997,7 +9601,7 @@ const AppContent: React.FC = () => {
                       hitNoteColor={themeSettings.hitNoteColor}
                       backgroundColor={sheetMusicBackgroundColor}
                       vexFlowData={vexFlowData}
-                      showOnlyMajorNotes={showOnlyMajorNotes}
+                      showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       noteLabelType={
                         viewMode === "sheet-qwerty" ? "qwerty" : noteLabelType
                       }
@@ -9049,7 +9653,7 @@ const AppContent: React.FC = () => {
                       resolutionScale={resolutionScale}
                       noteLabelType={noteLabelType}
                       showDynamics={showDynamics}
-                      showOnlyMajorNotes={instrumentMode === "drum" ? true : showOnlyMajorNotes}
+                      showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-slate-900">
@@ -9059,7 +9663,7 @@ const AppContent: React.FC = () => {
                     </div>
                   )}
                 </div>
-                {instrumentMode !== "drum" && (viewMode === "falling" || !hidePianoKeyboardNonFalling) ? (
+                {instrumentMode !== "drum" && (viewMode === "falling" || showPianoKeyboardNonFalling) ? (
                   <div
                     className="relative flex-shrink-0"
                     style={{
@@ -9091,48 +9695,103 @@ const AppContent: React.FC = () => {
                       waitMode={waitMode}
                       resolutionScale={resolutionScale}
                     />
-                    {showHand3D && noteLabelType === 'fingering' && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
-                    <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
-                      <OffsetIndicator
-                        midiHitTiming={lastHitOffset}
-                        midiHitTimingOffset={noteOffsetMs}
-                        onMidiHitTimingOffsetChange={setNoteOffsetMs}
-                        mp3Offset={userAudioSyncOffset}
-                        onMp3OffsetChange={setUserAudioSyncOffset}
-                        metronomePianoOffset={metronomePianoOffsetMs}
-                        onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
-                        perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
-                        greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
-                        goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
-                      />
-                    </div>
+                    {showHand3D && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
+                    {(gameSettings?.isNonStop ?? false) && (
+                      <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
+                        <OffsetIndicator
+                          midiHitTiming={lastHitOffset}
+                          userAverageOffset={userAverageOffset}
+                          midiHitTimingOffset={noteOffsetMs}
+                          onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                          mp3Offset={userAudioSyncOffset}
+                          onMp3OffsetChange={setUserAudioSyncOffset}
+                          metronomePianoOffset={metronomePianoOffsetMs}
+                          onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                          perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                          greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                          goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                        />
+                      </div>
+                    )}
                     {isSustainPedalActive && (
                       <div
-                        className="absolute bottom-2 right-2 px-3 py-1 bg-yellow-400 text-black text-xs font-bold rounded shadow-lg animate-pulse"
-                        style={{ zIndex: 30 }}
+                        className="absolute -top-7 right-3 px-2.5 py-0.5 bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-md shadow-md border border-amber-300 pointer-events-none flex items-center gap-1.5"
+                        style={{ zIndex: 35 }}
                         aria-live="polite"
                       >
-                        SUSTAIN
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-ping" />
+                        <span>SUSTAIN</span>
+                      </div>
+                    )}
+                  </div>
+                ) : instrumentMode === "drum" && viewMode !== "falling" && showDrumPads ? (
+                  <div
+                    className="relative flex-shrink-0 w-full bg-slate-950 border-t border-slate-800/80 z-10 shadow-2xl touch-none select-none"
+                    style={{
+                      height: "50%",
+                      minHeight: "200px",
+                      touchAction: "none",
+                    }}
+                  >
+                    <DrumView
+                      currentTimeMs={isFreePlayMode ? freePlayElapsedTime : musicalCurrentTimeMs}
+                      playbackData={isFreePlayMode ? recordedNotes : notesForGame}
+                      liveNotes={isFreePlayMode ? freePlayLiveNotes : gameLiveNotes}
+                      activePlaybackNotes={activePlaybackNotesInfo}
+                      userActiveKeys={userActiveMidiNotes}
+                      noteSpeedMultiplier={noteSpeedMultiplier}
+                      drumInputMode={drumInputMode}
+                      onPadDown={handleDrumPadDown}
+                      onPadUp={handleDrumPadUp}
+                      themeSettings={themeSettings}
+                      zoomDirection={zoomDirection}
+                      zoomScale={zoomScale}
+                      isPaused={!isFreePlayMode && !isPlaying}
+                      onSeek={isFreePlayMode ? () => {} : handleSeek}
+                      drumTyperPadOpacity={drumTyperPadOpacity}
+                      waitMode={waitMode}
+                      resolutionScale={resolutionScale}
+                      showDynamics={showDynamics}
+                      showApproachCircles={false}
+                    />
+                    {Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
+                      <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
+                        <OffsetIndicator
+                          midiHitTiming={lastHitOffset}
+                          userAverageOffset={userAverageOffset}
+                          midiHitTimingOffset={noteOffsetMs}
+                          onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                          mp3Offset={userAudioSyncOffset}
+                          onMp3OffsetChange={setUserAudioSyncOffset}
+                          metronomePianoOffset={metronomePianoOffsetMs}
+                          onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                          perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                          greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                          goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                        />
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="absolute bottom-0 left-0 right-0 h-0 z-50 pointer-events-none">
-                    <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center pointer-events-auto">
-                      <OffsetIndicator
-                        midiHitTiming={lastHitOffset}
-                        midiHitTimingOffset={noteOffsetMs}
-                        onMidiHitTimingOffsetChange={setNoteOffsetMs}
-                        mp3Offset={userAudioSyncOffset}
-                        onMp3OffsetChange={setUserAudioSyncOffset}
-                        metronomePianoOffset={metronomePianoOffsetMs}
-                        onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
-                        perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
-                        greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
-                        goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
-                      />
+                  Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
+                    <div className="absolute bottom-0 left-0 right-0 h-0 z-50 pointer-events-none">
+                      <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center pointer-events-auto">
+                        <OffsetIndicator
+                          midiHitTiming={lastHitOffset}
+                          userAverageOffset={userAverageOffset}
+                          midiHitTimingOffset={noteOffsetMs}
+                          onMidiHitTimingOffsetChange={setNoteOffsetMs}
+                          mp3Offset={userAudioSyncOffset}
+                          onMp3OffsetChange={setUserAudioSyncOffset}
+                          metronomePianoOffset={metronomePianoOffsetMs}
+                          onMetronomePianoOffsetChange={setMetronomePianoOffsetMs}
+                          perfectWindow={100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20}
+                          greatWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 1.5}
+                          goodWindow={(100 + (5 - (gameSettings?.accuracyLevel ?? 5)) * 20) * 2}
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
               </div>
             </>
@@ -9201,6 +9860,7 @@ const AppContent: React.FC = () => {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
+        appLanguage={appLanguage}
       />
       <AccountModal
         isOpen={isAccountModalOpen}
@@ -9210,6 +9870,7 @@ const AppContent: React.FC = () => {
           setCurrentScreen("songSelection");
         }}
         onOpenAdminModal={() => setIsAdminModalOpen(true)}
+        appLanguage={appLanguage}
       />
       <AdminModal
         isOpen={isAdminModalOpen}
@@ -9233,12 +9894,12 @@ const AppContent: React.FC = () => {
         onSelectSubMode={(mode, lessonId) => {
           handleSwitchLearnSubMode(mode);
           if (lessonId) {
-            handleStartLearnMode(lessonId);
+            handleStartLearnMode(lessonId, mode);
           }
         }}
       />
       {showCalibrationTutorial && (
-        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-[100] p-4">
           <div className="bg-slate-900 border border-slate-750 rounded-xl p-6 max-w-md w-full shadow-2xl space-y-5 text-slate-100">
             <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
               <div className="p-2 bg-amber-500/10 text-amber-400 rounded-lg">
@@ -9256,7 +9917,7 @@ const AppContent: React.FC = () => {
                   You must consistently <strong className="text-amber-400 font-semibold">click or press the piano keys in sync with the metronome ticks</strong>.
                 </li>
                 <li>
-                  Your currently active <strong className="text-emerald-400 font-semibold">MIDI Hit Timing Offset</strong> will be preserved and used during calibration.
+                  Your currently active <strong className="text-emerald-400 font-semibold">Hitbox Offset</strong> will be preserved and used during calibration.
                 </li>
                 <li>
                   The HP (*Health Points*) mechanic is <strong className="text-emerald-400 font-semibold">disabled</strong> during calibration so you can adjust your latency calmly without worrying about failing mid-song.
