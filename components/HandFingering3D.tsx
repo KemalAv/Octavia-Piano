@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import type { MidiNotePlaybackItem, KeyPosition, FingeringPreferences, HandPose } from '../types';
 import { PIANO_KEYS_CONFIG } from '../constants';
 import { keyX, keyboardMapper } from './handScene';
+import { planMotion, sampleHand } from '../handMotion';
+import { WHITE_WIDTH } from '../keyGeometry';
 
 interface Props {
   notes: MidiNotePlaybackItem[];
@@ -22,7 +24,7 @@ interface Props {
 
 type Side = 'left' | 'right';
 
-/** Animated 2D targets for one hand (screen pixels, x grows toward the pinky in local space). */
+/** One hand at one moment, in screen pixels (x grows toward the little finger in local space). */
 interface HandState {
   palm: number;
   rel: number[];
@@ -30,6 +32,17 @@ interface HandState {
   down: boolean[];
   /** 0..1: how close each finger is to striking its next key (it travels there ahead of time). */
   near: number[];
+  /** 0..1: how much each fingertip is over a key (on it, leaving it, arriving) rather than resting */
+  onKey: number[];
+  /** fingertip height above the key top in key widths; while on its key, minus the press (0..1) */
+  height: number[];
+  black: boolean[];
+  /** planned rise of the whole hand (pixels): rest when idle, arcs over leaps, giving under strikes */
+  handLift: number;
+  /** radians, + = fingers lean toward the little finger (forearm toward its shoulder, thumb passages) */
+  turn: number;
+  /** 0..1: a free thumb tucks in under the palm while the other hand is close */
+  tuck: number;
   lift: number;
 }
 
@@ -62,21 +75,20 @@ const HAND_SCALE = 1.10; // full adult hand size (besar panjang)
 // Relaxed five-finger position: where each fingertip rests relative to the palm centre,
 // in white-key widths (thumb .. little finger). One key per finger, like C-D-E-F-G.
 const NATURAL_OFFSET = [-3.0, -1.15, 0, 1.15, 2.2];
-const FINGER_LOOKAHEAD_MS = 320; // a finger starts travelling to its next key this early
-const CHORD_WINDOW_MS = 35;
-
-/** Index of the first note that starts after `t`. */
-function firstAfter(list: MidiNotePlaybackItem[], t: number): number {
-  let a = 0;
-  let b = list.length;
-  while (a < b) {
-    const m = (a + b) >> 1;
-    if (list[m].timeMs <= t) a = m + 1;
-    else b = m;
+/** Preview: each hand plays up and down a five-finger position (C-G), one finger at a time. */
+const DEMO_LENGTH_S = 30;
+const DEMO_NOTES: MidiNotePlaybackItem[] = (() => {
+  const out: MidiNotePlaybackItem[] = [];
+  const order = [1, 2, 3, 4, 5, 4, 3, 2];
+  for (let k = 0; k * 0.75 < DEMO_LENGTH_S + 2; k++) {
+    const f = order[k % order.length] as 1 | 2 | 3 | 4 | 5;
+    for (const hand of ['left', 'right'] as const) {
+      const midi = hand === 'right' ? [60, 62, 64, 65, 67][f - 1] : [55, 53, 52, 50, 48][f - 1];
+      out.push({ noteId: `demo-${hand}-${k}`, midi, timeMs: k * 750, durationMs: 600, name: '', pitchClass: '', velocity: 0.7, hand, originalTrackSourceInfo: 'demo', finger: f });
+    }
   }
-  return a;
-}
-const smoothstep = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+  return out;
+})();
 
 // // Skin and shadow textures
 // ---------------------------------------------------------------------------------------------
@@ -135,7 +147,7 @@ function followThrough(sm: THREE.Vector3[], pts: THREE.Vector3[], lens: number[]
 }
 
 // ---------------------------------------------------------------------------------------------
-function solveChain(pts: THREE.Vector3[], lens: number[], target: THREE.Vector3) {
+function solveChain(pts: THREE.Vector3[], lens: number[], target: THREE.Vector3, maxStretch = 1.04) {
   const root = pts[0];
   const baseTotal = lens.reduce((a, b) => a + b, 0);
 
@@ -152,7 +164,8 @@ function solveChain(pts: THREE.Vector3[], lens: number[], target: THREE.Vector3)
   // Ensures the fingertip reaches 100% of the target distance without short-changing!
   const maxReach = baseTotal * 0.96;
   // Bones may stretch a little for wide reaches, but never into spaghetti.
-  const stretch = dist > maxReach ? Math.min(1.04, dist / maxReach) : 1.0; // bones are rigid: a finger bends, it does not stretch
+  // A finger on its key may reach a little further (the hand would lean in); a free finger never stretches more than 4%.
+  const stretch = dist > maxReach ? Math.min(maxStretch, dist / maxReach) : 1.0;
   const curLens = stretch > 1.0 ? lens.map((l) => l * stretch) : lens;
   const total = baseTotal * stretch;
 
@@ -350,12 +363,6 @@ export function HandFingering3D({
   const live = useRef({ timeMs, leftHandColor, rightHandColor });
   live.current = { timeMs, leftHandColor, rightHandColor };
   const [collapsed, setCollapsed] = useState(false);
-  const smooth = useRef<Record<Side, HandState | null>>({ left: null, right: null });
-  // Per-hand palm velocity (critically damped spring) and per-finger smoothed height above the keys.
-  const palmVel = useRef<Record<Side, number>>({ left: 0, right: 0 });
-  const fingerZ = useRef<Record<Side, number[]>>({ left: [0, 0, 0, 0, 0], right: [0, 0, 0, 0, 0] });
-  const liftSm = useRef<Record<Side, number>>({ left: 0, right: 0 });
-
   const toScreen = useMemo(() => {
     const defs = new Map(PIANO_KEYS_CONFIG.map((k) => [k.name, k.midiNote]));
     const list = (overlay?.keyPositions || []).flatMap((k) =>
@@ -391,6 +398,10 @@ export function HandFingering3D({
       hi: Math.min(108, Math.ceil((hi + 4) / 12) * 12),
     };
   }, [notes]);
+
+  // The hands' motion is planned once for the whole piece (see handMotion.ts), then read at
+  // any time: anticipation, reach while keys are held, and travel are all worked out ahead.
+  const plan = useMemo(() => planMotion(preview ? DEMO_NOTES : notes, NATURAL_OFFSET), [notes, preview]);
 
   useEffect(() => {
     if (collapsed) return;
@@ -481,13 +492,14 @@ export function HandFingering3D({
 
       const kw = keyPx;
       const t = live.current.timeMs;
-      const px = (midi: number) => {
-        if (overlay) return toScreen(keyX(midi));
+      const toPx = (world: number) => {
+        if (overlay) return toScreen(world);
         const a = keyX(score.lo);
         const b = keyX(score.hi);
         const k = Math.min((W - 32) / (b - a + 8), (H - 30) / 30);
-        return W / 2 + (keyX(midi) - (a + b) / 2) * k;
+        return W / 2 + (world - (a + b) / 2) * k;
       };
+      const px = (midi: number) => toPx(keyX(midi));
 
       // standalone mini keyboard (2D underlay)
       const bg = bgRef.current;
@@ -509,240 +521,57 @@ export function HandFingering3D({
         for (let m = score.lo; m <= score.hi; m++) if (isBlackKey(m)) bctx.fillRect(px(m) - kw * 0.28, top, kw * 0.56, kh * 0.62);
       }
 
-      // ---- finger targets (screen space) --------------------------------------------------
-      // The hand is driven by the fingering itself:
-      //   * the palm sits where the fingers that are down put it (finger n over its key in
-      //     a relaxed five-finger shape) and glides to the next position before it is due;
-      //   * every finger knows its next key and travels there ahead of time, so a thumb
-      //     passing under or a hand shift is visible before the note sounds;
-      //   * fingers that are down stay exactly on their keys while the palm moves.
+      // ---- the planned hands at this moment (screen space) ----------------------------------
+      // Everything comes from the plan, which is a pure function of time: a finger that is
+      // down is exactly on its key, whatever the palm is doing.
       const restTip = H * 0.18; // reach deep into keys
       const restLen = [0, -0.08, 0, 0.08, 0.32].map((v) => v * kw);
-      const natural = NATURAL_OFFSET.map((v) => v * kw);
-      const demo = 1 + (Math.floor((now - t0) / 750) % 5);
       const breathe = Math.sin((now - t0) / 500);
-
-      const solve = (side: Side): HandState => {
-        const right = side === 'right';
-        const dir = right ? 1 : -1;
-        const homeMidi = right ? 67 : 52;
-        const palmFor = (midi: number, finger: number) => px(midi) - dir * natural[Math.min(4, Math.max(0, finger - 1))];
-        const pressedY = (midi: number) => restTip - kw * (isBlackKey(midi) ? 0.4 : 0.22);
-
-        const down = [false, false, false, false, false];
-        const near = [0, 0, 0, 0, 0];
-        const rel = [...natural];
-        const heldShape = [false, false, false, false, false];
-        const tipY = restLen.map((o) => restTip + o + breathe);
-
-        // What each finger is holding now and where it goes next.
-        const held: ({ midi: number } | null)[] = [null, null, null, null, null];
-        const upcoming: (MidiNotePlaybackItem | null)[] = [null, null, null, null, null];
-        const lastPlayed: (MidiNotePlaybackItem | null)[] = [null, null, null, null, null];
-        const fingers = score.byFinger[side];
-        for (let f = 0; f < 5; f++) {
-          if (preview) {
-            if (f + 1 === demo) held[f] = { midi: right ? 65 + (f + 1) * 2 : 55 - (5 - f) * 2 };
-            continue;
-          }
-          const list = fingers[f];
-          const idx = firstAfter(list, t);
-          const last = idx > 0 ? list[idx - 1] : null;
-          if (last && last.timeMs + last.durationMs > t) held[f] = last;
-          upcoming[f] = list[idx] || null;
-          lastPlayed[f] = last;
-        }
-
-        // Palm: current position, blended into the next one shortly before it is needed.
-        const list = score.byHand[side];
-        const a = preview ? 0 : firstAfter(list, t);
-        let sum = 0;
-        let count = 0;
-        for (let f = 0; f < 5; f++) {
-          if (held[f]) {
-            sum += palmFor(held[f]!.midi, f + 1);
-            count++;
-          }
-        }
-        if (!count && a > 0) {
-          // Nothing down: stay where the last notes left the hand.
-          const lastT = list[a - 1].timeMs;
-          for (let i = a - 1; i >= 0 && list[i].timeMs >= lastT - CHORD_WINDOW_MS; i--) {
-            if (!list[i].finger) continue;
-            sum += palmFor(list[i].midi, list[i].finger!);
-            count++;
-          }
-        }
-        let palm = count ? sum / count : palmFor(homeMidi, 3);
-        if (!preview && a < list.length) {
-          const nextT = list[a].timeMs;
-          let nextSum = 0;
-          let nextCount = 0;
-          for (let i = a; i < list.length && list[i].timeMs <= nextT + CHORD_WINDOW_MS; i++) {
-            if (!list[i].finger) continue;
-            nextSum += palmFor(list[i].midi, list[i].finger!);
-            nextCount++;
-          }
-          if (nextCount) {
-            const nextPalm = nextSum / nextCount;
-            if (!count) palm = a > 0 ? palm : nextPalm;
-            const since = a > 0 ? nextT - list[a - 1].timeMs : 1000;
-            const lead = Math.min(340, Math.max(110, since * 0.6));
-            palm += (nextPalm - palm) * smoothstep((t - (nextT - lead)) / lead);
-          }
-        }
-        // The palm never drifts so far that a finger that is down would have to let go.
-        for (let f = 0; f < 5; f++) {
-          if (!held[f]) continue;
-          const centre = palmFor(held[f]!.midi, f + 1);
-          palm = Math.min(centre + 1.4 * kw, Math.max(centre - 1.4 * kw, palm));
-        }
-
-        // Fingers.
-        for (let f = 0; f < 5; f++) {
-          if (held[f]) {
-            down[f] = true;
-            near[f] = 1;
-            rel[f] = dir * (px(held[f]!.midi) - palm);
-            tipY[f] = pressedY(held[f]!.midi);
-            continue;
-          }
-          // After letting go, the finger stays over the key it just played, still partly curled,
-          // instead of snapping back to its rest shape. It only moves on when its next key nears.
-          const lp = lastPlayed[f];
-          if (lp) {
-            const hold = dir * (px(lp.midi) - palm);
-            rel[f] = natural[f] + Math.max(-1.6 * kw, Math.min(1.6 * kw, hold - natural[f]));
-            const restY = tipY[f];
-            tipY[f] = pressedY(lp.midi) + (restY - pressedY(lp.midi)) * 0.35;
-            heldShape[f] = true;
-          }
-          const next = upcoming[f];
-          if (!next) continue;
-          const wait = next.timeMs - t;
-          if (wait > FINGER_LOOKAHEAD_MS) continue;
-          const k = smoothstep(1 - wait / FINGER_LOOKAHEAD_MS);
-          near[f] = k;
-          rel[f] += (dir * (px(next.midi) - palm) - rel[f]) * k;
-          tipY[f] += (pressedY(next.midi) - tipY[f]) * k * 0.7;
-        }
-
-        // Idle fingers keep a natural shape between / beside the fingers that are placed.
-        const placed = [0, 1, 2, 3, 4].filter((i) => near[i] > 0.6);
-        if (placed.length) {
-          for (let i = 0; i < 5; i++) {
-            if (near[i] > 0.6 || heldShape[i]) continue;
-            const lower = [...placed].reverse().find((k) => k < i);
-            const upper = placed.find((k) => k > i);
-            let shaped = rel[i];
-            if (lower !== undefined && upper !== undefined) {
-              shaped = rel[lower] + ((rel[upper] - rel[lower]) * (i - lower)) / (upper - lower);
-            } else if (upper !== undefined) {
-              shaped = rel[upper] - (natural[upper] - natural[i]);
-            } else if (lower !== undefined) {
-              shaped = rel[lower] + (natural[i] - natural[lower]);
-            }
-            rel[i] += (shaped - rel[i]) * (1 - near[i]);
-          }
-        }
-
-        // Fingers 2-5 never overlap each other. The thumb is left alone while it is placed:
-        // it is the one finger that passes underneath the others.
-        const minGap = kw * 0.98;
-        for (let pass = 0; pass < 6; pass++) {
-          for (let i = 1; i < 5; i++) {
-            if (i === 1 && near[0] > 0.3) continue;
+      const tSec = preview ? ((now - t0) / 1000) % DEMO_LENGTH_S : t / 1000;
+      const pxPerWorld = kw / WHITE_WIDTH;
+      const sides: Side[] = ['left', 'right'];
+      const cur: HandState[] = sides.map((side) => {
+        const dir = side === 'right' ? 1 : -1;
+        const smp = sampleHand(plan[side], tSec);
+        const palm = toPx(smp.palm);
+        const rel = smp.tipX.map((x) => dir * (toPx(x) - palm));
+        const black = smp.midi.map((m, i) => m >= 0 && smp.onKey[i] > 0.3 && isBlackKey(m));
+        const tipY = smp.midi.map((m, i) => {
+          const rest = restTip + restLen[i] + breathe;
+          if (m < 0) return rest;
+          const pressed = restTip - kw * (isBlackKey(m) ? 0.4 : 0.22);
+          return rest + (pressed - rest) * smp.onKey[i];
+        });
+        const height = smp.height.map((h) => (h >= 0 ? h / WHITE_WIDTH : h));
+        // free fingers 2-5 never pile up on each other; a finger on a key never moves
+        const minGap = kw * 0.95;
+        for (let pass = 0; pass < 4; pass++)
+          for (let i = 2; i < 5; i++) {
             const d = rel[i] - rel[i - 1];
             if (d >= minGap) continue;
             const need = minGap - d;
-            if (down[i] && down[i - 1]) continue;
-            if (down[i]) rel[i - 1] -= need;
-            else if (down[i - 1]) rel[i] += need;
+            if (smp.down[i] && smp.down[i - 1]) continue;
+            if (smp.down[i]) rel[i - 1] -= need;
+            else if (smp.down[i - 1]) rel[i] += need;
             else {
               rel[i] += need / 2;
               rel[i - 1] -= need / 2;
             }
           }
-        }
-        return { palm, rel, tipY, down, near, lift: 0 };
-      };
-
-      const sides: Side[] = ['left', 'right'];
-      const k = 1 - Math.pow(1 - 0.28, dt / 16);
-      const cur = sides.map((side) => {
-        const target = solve(side);
-        const s = smooth.current[side];
-        if (!s) {
-          smooth.current[side] = target;
-          return target;
-        }
-        // Palm: critically damped spring, so it eases in and out with a little inertia.
-        const dtS = Math.min(0.05, dt / 1000);
-        const omega = 15;
-        const vel = palmVel.current[side];
-        const acc = omega * omega * (target.palm - s.palm) - 2 * omega * vel;
-        palmVel.current[side] = vel + acc * dtS;
-        s.palm += palmVel.current[side] * dtS;
-        // While the palm is still travelling (a big jump), free fingers stay in a compact natural
-        // shape and only open up once the hand has arrived, instead of splaying across the keys.
-        const lag = Math.abs(target.palm - s.palm);
-        const calm = 1 / (1 + lag / (2.2 * kw));
-        for (let i = 0; i < 5; i++) {
-          if (!target.down[i]) {
-            const dev = (target.rel[i] - natural[i]) * calm;
-            target.rel[i] = natural[i] + Math.max(-2.0 * kw, Math.min(2.0 * kw, dev));
-          }
-          if (target.down[i]) {
-            // A finger that is down stays exactly over its key, even while the palm spring is
-            // still catching up: the world position of the tip is pinned, not smoothed.
-            s.rel[i] = target.rel[i] + (side === 'right' ? 1 : -1) * (target.palm - s.palm);
-          } else {
-            s.rel[i] += (target.rel[i] - s.rel[i]) * k;
-          }
-          s.tipY[i] += (target.tipY[i] - s.tipY[i]) * (k * 1.2);
-          s.down[i] = target.down[i];
-          s.near[i] = target.near[i];
-        }
-        // Anatomical limit: thumb tip to little-finger tip reaches about C to the F an eleventh
-        // above (10 white keys). Beyond that the stretching finger simply stops ("mentok").
-        {
-          // Fingers 2-5 never pile up on each other, even right after a fast hand change while
-          // the smoothed values are still catching up (the thumb may cross, so it is excluded).
-          const sepGap = kw * 0.95;
-          for (let pass = 0; pass < 4; pass++) {
-            for (let i = 2; i < 5; i++) {
-              const d = s.rel[i] - s.rel[i - 1];
-              if (d >= sepGap) continue;
-              const need = sepGap - d;
-              if (s.down[i] && s.down[i - 1]) continue;
-              if (s.down[i] && !s.down[i - 1]) s.rel[i - 1] -= need;
-              else if (s.down[i - 1] && !s.down[i]) s.rel[i] += need;
-              else {
-                s.rel[i] += need / 2;
-                s.rel[i - 1] -= need / 2;
-              }
-            }
-          }
-          // Thumb and index never sit on top of each other: keep a natural gap unless the thumb
-          // is really passing under (then it is clearly past the index finger).
-          {
-            const tg = kw * 2.0;
-            const d = s.rel[1] - s.rel[0];
-            if (d > -0.5 * kw && d < tg) {
-              const need = tg - d;
-              if (s.down[0] && s.down[1]) { /* both on keys: keep them there */ }
-              else if (s.down[1] && !s.down[0]) s.rel[0] -= need;
-              else if (s.down[0] && !s.down[1]) s.rel[1] += need;
-              else {
-                s.rel[0] -= need / 2;
-                s.rel[1] += need / 2;
-              }
-            }
-          }
-          // Only rule left: the thumb never wanders far from the index finger.
-          if (!s.down[0]) s.rel[0] = Math.min(s.rel[1] + 1.4 * kw, Math.max(s.rel[1] - 3.2 * kw, s.rel[0]));
-        }
-        return s;
+        return {
+          palm,
+          rel,
+          tipY,
+          down: smp.down,
+          near: smp.near,
+          onKey: smp.onKey,
+          height,
+          black,
+          handLift: smp.lift * pxPerWorld,
+          turn: smp.turn,
+          tuck: smp.tuck,
+          lift: 0,
+        };
       });
 
       const gap = cur[1].palm - cur[0].palm;
@@ -764,44 +593,56 @@ export function HandFingering3D({
         const spreadFactor = Math.min(1.0, Math.max(0, (spanKeys - 3.5) / 4.5));
         const dynamicWidth = BASE_WIDTH_SCALE; // fixed hand width: no stretching/fanning
 
-        // Back of the hand rises as a finger comes up to its next key, then settles after the strike.
-        let approach = 0;
-        for (let i = 0; i < 5; i++) if (!s.down[i]) approach = Math.max(approach, Math.sin(Math.PI * Math.min(1, s.near[i])));
-        const rise = (liftSm.current[side] += (approach - liftSm.current[side]) * (1 - Math.pow(1 - 0.18, dt / 16)));
-        const hoverZ = (HAND_HOVER + (left ? LEFT_HAND_EXTRA_LIFT : 0) + 0.45 * rise) * kw * HAND_SCALE + s.lift;
+        // The planned lift: the hand rests a little higher when idle and arcs over leaps.
+        const hoverZ = (HAND_HOVER + (left ? LEFT_HAND_EXTRA_LIFT : 0)) * kw * HAND_SCALE + s.handLift + s.lift;
         rig.root.position.set(s.palm, -palmScreenY, hoverZ);
         rig.root.scale.set(1, 1, 1);
+        // the hand turns in the keyboard plane about the palm (the forearm swings with it)
+        const dir = left ? -1 : 1;
+        const theta = -dir * s.turn;
+        rig.root.rotation.z = theta;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const unitX = kw * HAND_SCALE * dynamicWidth;
+        /** fingertip target in the hand's own frame: a finger over a key goes exactly there on the
+         *  keyboard (turned into the hand's frame); a resting finger keeps the hand's own shape */
+        const localXY = (i: number): [number, number] => {
+          const dxw = dir * s.rel[i];
+          const dyw = palmScreenY - s.tipY[i];
+          const turnedX = (dir * (cosT * dxw + sinT * dyw)) / unitX;
+          const turnedY = (-sinT * dxw + cosT * dyw) / (kw * HAND_SCALE);
+          const w = s.down[i] ? 1 : s.onKey[i];
+          return [s.rel[i] / unitX + (turnedX - s.rel[i] / unitX) * w, dyw / (kw * HAND_SCALE) + (turnedY - dyw / (kw * HAND_SCALE)) * w];
+        };
         rig.inner.scale.set((left ? -1 : 1) * kw * HAND_SCALE * dynamicWidth, kw * HAND_SCALE, kw * HAND_SCALE);
 
         // Target derived directly from hand's actual position relative to note (sesuai posisi tangan sama notnya)
         const tipLocal = (i: number) => {
           const isAct = s.down[i];
-          const isBlack = s.tipY[i] < restTip - 0.3 * kw;
-          const wzTarget = (isBlack ? (isAct ? 0.38 : 0.55) : (isAct ? 0.05 : 0.22))
-            // Arc: the finger rises on its way to the next key, then comes down onto it.
-            + (isAct ? 0 : 0.6 * Math.sin(Math.PI * Math.min(1, s.near[i])));
-          const fz = fingerZ.current[side];
-          fz[i] += (wzTarget - fz[i]) * (1 - Math.pow(1 - 0.32, dt / 16));
-          const wz = fz[i];
+          // key top under the fingertip, pressed down by up to 0.17 key widths, or the planned
+          // height above it while the finger travels (rising off a key, arcing, striking)
+          const surface = s.black[i] ? 0.55 : 0.22;
+          const h = s.height[i];
+          const wz = surface + (h >= 0 ? h : 0.17 * h);
 
-          let forward = (palmScreenY - s.tipY[i]) / (kw * HAND_SCALE);
+          const [lx, ly] = localXY(i);
+          let forward = ly;
 
           if (i === 0) forward -= 0.9;
 
           let targetX = 0;
           if (i === 0) {
             // Thumb: on its key when playing; relaxed open C-curve outside the index finger
-            // when idle; and it slides between the two as its next key comes up (this is
-            // what makes a thumb-under visible before the note).
-            const onKey = s.rel[0] / (kw * HAND_SCALE * dynamicWidth);
-            const targetX1 = s.rel[1] / (kw * HAND_SCALE * dynamicWidth);
-            const idle = Math.min(-2.2, targetX1 - 1.4);
-            const k = isAct ? 1 : s.near[0];
-            targetX = idle + (onKey - idle) * k;
+            // when idle (tucked in under the palm while the other hand is close); and it slides
+            // between the two as its next key comes up (this is what makes a thumb-under
+            // visible before the note).
+            const idle = Math.min(-2.2, localXY(1)[0] - 1.4) + 1.2 * s.tuck;
+            const k = isAct ? 1 : s.onKey[0];
+            targetX = idle + (lx - idle) * k;
           } else {
-            // Fingers 2..5 (index..pinky):
-            // Inactive fingers also follow interpolated s.rel[i] so the whole hand opens/mekar naturally!
-            targetX = s.rel[i] / (kw * HAND_SCALE * dynamicWidth);
+            // Fingers 2..5 (index..pinky): on, leaving or approaching their keys, or resting
+            // in the hand's own shape.
+            targetX = lx;
           }
 
           return new THREE.Vector3(
@@ -810,6 +651,39 @@ export function HandFingering3D({
             (wz * kw - hoverZ) / (kw * HAND_SCALE)
           );
         };
+
+        // Contact has priority: where fingers on keys would fall short of them from the planned
+        // palm, the hand yields sideways a little (as a pianist's would), so they reach.
+        {
+          const unit = kw * HAND_SCALE * dynamicWidth; // one local x unit, in pixels
+          const probe = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+          for (let it = 0; it < 2; it++) {
+            let sum = 0;
+            let cnt = 0;
+            for (let i = 0; i < 5; i++) {
+              if (!s.down[i]) continue;
+              const target = tipLocal(i);
+              if (i === 0) {
+                const ax = Math.min(0, (target.x - THUMB_BASE.x) * 0.32);
+                const ay = Math.max(-0.2, Math.min(0.5, (target.y - 3.0) * 0.22));
+                probe[0].set(THUMB_BASE.x + ax, THUMB_BASE.y + ay, THUMB_BASE.z);
+                solveChain(probe, THUMB_LEN, target, 1.14);
+              } else {
+                probe[0].set(KNUCKLE_X[i - 1], KNUCKLE_Y[i - 1], 0.12);
+                solveChain(probe, FINGER_SPLIT.map((p) => p * FINGER_TOTAL[i - 1]), target, 1.14);
+              }
+              sum += target.x - probe[3].x;
+              cnt++;
+            }
+            if (!cnt) break;
+            const shift = Math.max(-0.45, Math.min(0.45, sum / cnt));
+            if (Math.abs(shift) < 0.01) break;
+            // the palm moves; every target stays where it is on the keyboard
+            s.palm += (left ? -1 : 1) * shift * unit;
+            for (let i = 0; i < 5; i++) s.rel[i] -= shift * unit;
+            rig.root.position.x = s.palm;
+          }
+        }
 
         // Pose fingers: index..pinky
         for (let f = 0; f < 4; f++) {
@@ -825,7 +699,8 @@ export function HandFingering3D({
           if (rig.knuckleMeshes[f]) rig.knuckleMeshes[f].position.copy(knucklePos);
 
           const pts = rig.fingerPts[f];
-          solveChain(pts, lens, target);
+          solveChain(pts, lens, target, s.down[f + 1] ? 1.14 : 1.04);
+          if (s.down[f + 1]) rig.fingerSm[f].length = 0; // on its key: no trailing, exactly there
           followThrough(rig.fingerSm[f], pts, lens, dt);
           const r0 = FINGER_R[f];
           const radii = [0, 1, 2, 3].map((j) => r0 * (1 - 0.26 * (j / 3)));
@@ -845,7 +720,8 @@ export function HandFingering3D({
           }
 
           const pts = rig.thumbPts;
-          solveChain(pts, THUMB_LEN, target);
+          solveChain(pts, THUMB_LEN, target, s.down[0] ? 1.14 : 1.04);
+          if (s.down[0]) rig.thumbSm.length = 0;
           followThrough(rig.thumbSm, pts, THUMB_LEN, dt);
           rig.thumb.forEach((seg, j) => seg.pose(pts[j], pts[j + 1], THUMB_R[j + 1], 0.9));
         }
@@ -910,7 +786,7 @@ export function HandFingering3D({
       shadowTex.dispose();
       renderer.dispose();
     };
-  }, [score, collapsed, preview, overlay?.whiteKeyHeight, overlay?.blackKeyHeight, toScreen, keyPx]);
+  }, [score, plan, collapsed, preview, overlay?.whiteKeyHeight, overlay?.blackKeyHeight, toScreen, keyPx]);
 
   const layers = (
     <>

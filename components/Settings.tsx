@@ -220,7 +220,9 @@ export const Settings: React.FC<SettingsProps> = (props) => {
     appLanguage = 'en',
     onLanguageChange,
     showHand3D,
-    onShowHand3DChange
+    onShowHand3DChange,
+    fingeringPreferences,
+    onFingeringPreferencesChange
   } = props;
 
   const t = translations[appLanguage] || translations.en;
@@ -552,6 +554,74 @@ export const Settings: React.FC<SettingsProps> = (props) => {
         <div className="space-y-6">
           {(activeSettingsTab === 'all' || activeSettingsTab === 'gameplay' || settingsSearch.trim() !== '') && (
             <>
+          <Section title={t.deviceUiSection} showInfoButton={true} onInfoClick={() => setIsInfoModalOpen(true)}>
+            <SettingRow label={`${t.uiZoomLabel} (${uiZoom}%)`} htmlFor="ui-zoom">
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => {
+                      if (uiZoomAuto) onUiZoomAutoChange(false);
+                      onUiZoomChange(Math.max(25, uiZoom - 5));
+                    }}
+                    className="px-3 py-1 rounded-md text-lg font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-opacity-75 bg-slate-600 hover:bg-slate-700 text-slate-100 active:scale-95"
+                    aria-label="Decrease UI zoom"
+                  >
+                    -
+                  </button>
+                  <input
+                    id="ui-zoom"
+                    type="range"
+                    min="25"
+                    max="200"
+                    step="5"
+                    value={uiZoom}
+                    onChange={e => {
+                      if (uiZoomAuto) onUiZoomAutoChange(false);
+                      onUiZoomChange(parseInt(e.target.value, 10));
+                    }}
+                    className={`${rangeSliderStyle} w-32 md:w-40`}
+                  />
+                  <button
+                    onClick={() => {
+                      if (uiZoomAuto) onUiZoomAutoChange(false);
+                      onUiZoomChange(Math.min(200, uiZoom + 5));
+                    }}
+                    className="px-3 py-1 rounded-md text-lg font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-opacity-75 bg-slate-600 hover:bg-slate-700 text-slate-100 active:scale-95"
+                    aria-label="Increase UI zoom"
+                  >
+                    +
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={uiZoomAuto}
+                    onChange={(e) => onUiZoomAutoChange(e.target.checked)}
+                    className="w-4 h-4 text-cyan-600 bg-slate-700 border-slate-600 rounded focus:ring-cyan-500 focus:ring-2"
+                  />
+                  <span className="text-sm text-slate-300">{t.autoZoomLabel}</span>
+                </label>
+              </div>
+            </SettingRow>
+            {onResolutionScaleChange && (
+              <SettingRow label={t.inGameResolution} htmlFor="resolution-scale">
+                <select
+                  id="resolution-scale"
+                  value={resolutionScale}
+                  onChange={e => onResolutionScaleChange(parseFloat(e.target.value))}
+                  className={`${selectStyles} max-w-xs`}
+                >
+                  <option value={1.0}>100% (Normal)</option>
+                  <option value={0.75}>75% (Medium)</option>
+                  <option value={0.5}>50% (Low - Half Resolution)</option>
+                  <option value={0.25}>25% (Very Low - Quarter Resolution)</option>
+                  <option value={0.125}>12.5% (Ultra Low - Eighth Resolution)</option>
+                  <option value={0.0625}>6.25% (Extreme Low - Sixteenth Resolution)</option>
+                </select>
+              </SettingRow>
+            )}
+          </Section>
+
           <Section title={t.languageSectionTitle}>
             <SettingRow label={t.appLanguageLabel} htmlFor="app-language">
               <select
@@ -678,6 +748,17 @@ export const Settings: React.FC<SettingsProps> = (props) => {
             {instrumentMode === 'piano' && (
               <>
                 <ToggleRow
+                  id="auto-hands"
+                  label={<span>{appLanguage === 'id' ? 'Bagi tangan kanan/kiri otomatis' : 'Automatic left/right hand split'}</span>}
+                  checked={fingeringPreferences.autoHands !== false}
+                  onChange={(checked) => onFingeringPreferencesChange({ ...fingeringPreferences, autoHands: checked })}
+                />
+                <p className="-mt-3 mb-4 text-xs text-slate-400">
+                  {appLanguage === 'id'
+                    ? 'Aktif: not dipindah ke tangan yang lebih mudah menjangkau. Mati: pakai pembagian asli file (track/staff, atau C tengah). Berlaku untuk lagu yang dibuka berikutnya.'
+                    : 'On: notes move to the hand that reaches them best. Off: keep the file\'s own split (tracks/staves, or middle C). Applies to the next song you open.'}
+                </p>
+                <ToggleRow
                   id="show-3d-hand"
                   label={
                     <span className="flex items-center gap-2">
@@ -778,23 +859,6 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                 </p>
               </>
             )}
-            {onResolutionScaleChange && (
-              <SettingRow label={t.inGameResolution} htmlFor="resolution-scale">
-                <select
-                  id="resolution-scale"
-                  value={resolutionScale}
-                  onChange={e => onResolutionScaleChange(parseFloat(e.target.value))}
-                  className={`${selectStyles} max-w-xs`}
-                >
-                  <option value={1.0}>100% (Normal)</option>
-                  <option value={0.75}>75% (Medium)</option>
-                  <option value={0.5}>50% (Low - Half Resolution)</option>
-                  <option value={0.25}>25% (Very Low - Quarter Resolution)</option>
-                  <option value={0.125}>12.5% (Ultra Low - Eighth Resolution)</option>
-                  <option value={0.0625}>6.25% (Extreme Low - Sixteenth Resolution)</option>
-                </select>
-              </SettingRow>
-            )}
             
             {(viewMode === 'qwerty_mania' || (viewMode === 'falling' && instrumentMode === 'drum')) && (
               <div className="bg-slate-900/50 p-4 rounded-lg mt-4 space-y-4 ring-1 ring-slate-700">
@@ -836,56 +900,6 @@ export const Settings: React.FC<SettingsProps> = (props) => {
 
           </Section>
 
-          <Section title={t.deviceUiSection} showInfoButton={true} onInfoClick={() => setIsInfoModalOpen(true)}>
-            <SettingRow label={`${t.uiZoomLabel} (${uiZoom}%)`} htmlFor="ui-zoom">
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => {
-                      if (uiZoomAuto) onUiZoomAutoChange(false);
-                      onUiZoomChange(Math.max(25, uiZoom - 5));
-                    }}
-                    className="px-3 py-1 rounded-md text-lg font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-opacity-75 bg-slate-600 hover:bg-slate-700 text-slate-100 active:scale-95"
-                    aria-label="Decrease UI zoom"
-                  >
-                    -
-                  </button>
-                  <input
-                    id="ui-zoom"
-                    type="range"
-                    min="25"
-                    max="200"
-                    step="5"
-                    value={uiZoom}
-                    onChange={e => {
-                      if (uiZoomAuto) onUiZoomAutoChange(false);
-                      onUiZoomChange(parseInt(e.target.value, 10));
-                    }}
-                    className={`${rangeSliderStyle} w-32 md:w-40`}
-                  />
-                  <button
-                    onClick={() => {
-                      if (uiZoomAuto) onUiZoomAutoChange(false);
-                      onUiZoomChange(Math.min(200, uiZoom + 5));
-                    }}
-                    className="px-3 py-1 rounded-md text-lg font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-opacity-75 bg-slate-600 hover:bg-slate-700 text-slate-100 active:scale-95"
-                    aria-label="Increase UI zoom"
-                  >
-                    +
-                  </button>
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={uiZoomAuto}
-                    onChange={(e) => onUiZoomAutoChange(e.target.checked)}
-                    className="w-4 h-4 text-cyan-600 bg-slate-700 border-slate-600 rounded focus:ring-cyan-500 focus:ring-2"
-                  />
-                  <span className="text-sm text-slate-300">{t.autoZoomLabel}</span>
-                </label>
-              </div>
-            </SettingRow>
-          </Section>
 
           {instrumentMode === 'piano' && (
             <Section title={t.pianoDisplaySection}>
