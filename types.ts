@@ -83,6 +83,8 @@ export interface FingeringPreferences {
   handSize: 'XXS' | 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL';
   routing?: 'auto' | 'split' | 'right' | 'left';
   splitMidi?: number;
+  /** split notes between the hands automatically (reach, speed, register); off keeps the file's own split */
+  autoHands?: boolean;
 }
 
 /**
@@ -108,6 +110,8 @@ export interface NoteFragment extends MidiNotePlaybackItem {
   originalNoteId: string;
   isTieStart?: boolean;
   isTieEnd?: boolean;
+  /** its bar was snapped to this rhythm grid (in beats): its length is a whole number of grid steps */
+  gridSnapped?: number;
 }
 
 export interface ActiveMidiNoteInfo {
@@ -458,6 +462,8 @@ export interface VexFlowNoteInfo {
   tupletGroupId?: string; // Set for notes inside a 4..10-tuplet found by the rhythm analysis
   stem_direction?: number; // NEW: Explicit stem direction (1 = down, -1 = up)
   fingering?: (number | undefined)[];
+  /** VexFlow articulation codes from the performance: 'a.' staccato, 'a>' accent */
+  articulations?: string[];
   dynamics?: string;
   octaveShift?: '8va' | '8vb' | '15ma' | '15mb';
 }

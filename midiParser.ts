@@ -9,7 +9,7 @@ import {
     PIANO_KEYS_CONFIG,
     DRUM_MIDI_TO_NAME_MAP,
 } from './constants';
-import { refineTrackHands } from './handAssignment';
+import { assignHands } from './handAssignment';
 
 export const INITIAL_PLAYBACK_DELAY_MS = 2000;
 export const DEFAULT_TIME_SIGNATURE: TimeSignatureInfo = { numerator: 4, denominator: 4 };
@@ -241,7 +241,7 @@ export async function parseMidiData(
             if (noteName) {
                 let hand: 'left' | 'right';
                 if (tracksWithNotes.length === 2 && noteTrackIndex !== -1) {
-                    // First track = right hand, second = left hand; refineTrackHands() only moves
+                    // First track = right hand, second = left hand; assignHands() below only moves
                     // notes a hand physically cannot reach.
                     hand = noteTrackIndex === 0 ? 'right' : 'left';
                 } else {
@@ -284,7 +284,9 @@ export async function parseMidiData(
 
     const rawNotes = Array.from(uniqueNotesMap.values());
     rawNotes.sort((a, b) => a.timeMs - b.timeMs);
-    if (tracksWithNotes.length === 2) refineTrackHands(rawNotes);
+    // Which hand plays each note: a search over the whole piece (reach, speed, collisions,
+    // register, pedal). With two tracks the file's own split is kept unless a hand cannot reach.
+    assignHands(rawNotes, { useTracks: tracksWithNotes.length === 2, pedal: pedalChanges });
 
     if (midi.header.keySignatures.length === 0) {
         keySignature = guessKeySignature(rawNotes);
@@ -344,6 +346,7 @@ export async function parseMusicXmlData(
     let initialTempoBpm: number = DEFAULT_MUSICXML_TEMPO_BPM;
     const rawNotes: Omit<MidiNotePlaybackItem, 'noteId'>[] = [];
     const nativeHandNotes = new Set<Omit<MidiNotePlaybackItem, 'noteId'>>(); // hand set by the file itself
+    let hasStaffHands = false; // a single part written on two staves
     const tempoEvents: TempoEvent[] = [];
     const signatureEventsFromXml: SignatureEvent[] = [];
     const barLineTimeSet = new Set<number>();
@@ -490,8 +493,13 @@ export async function parseMusicXmlData(
 
                             if (noteName) {
                                 let hand: 'left' | 'right';
+                                const staffNo = element.getElementsByTagName('staff')[0]?.textContent?.trim();
                                 if (parts.length > 1) {
                                     hand = partIndex === 0 ? 'right' : 'left';
+                                } else if (staffNo === '1' || staffNo === '2') {
+                                    // one piano part on two staves: upper staff right hand, lower staff left
+                                    hand = staffNo === '1' ? 'right' : 'left';
+                                    hasStaffHands = true;
                                 } else {
                                     hand = midiNote < HAND_SPLIT_MIDI_NOTE ? 'left' : 'right';
                                 }
@@ -587,7 +595,7 @@ export async function parseMusicXmlData(
     }
     const deduplicatedNotes = Array.from(uniqueNotesMap.values());
     deduplicatedNotes.sort((a, b) => a.timeMs - b.timeMs || (a.ticks ?? 0) - (b.ticks ?? 0));
-    if (parts.length > 1) refineTrackHands(deduplicatedNotes, (n) => nativeHandNotes.has(n));
+    assignHands(deduplicatedNotes, { useTracks: parts.length > 1 || hasStaffHands, isLocked: (n) => nativeHandNotes.has(n) });
 
     // Check if any key events were explicitly parsed
     const hasKeyEvents = signatureEventsFromXml.some(e => e.key !== undefined);

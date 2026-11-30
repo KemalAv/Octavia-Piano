@@ -89,6 +89,7 @@ import MainMenu from "./components/MainMenu";
 import SongSelection from "./components/SongSelection";
 import ModeSelection from "./components/ModeSelection";
 import { HandFingering3D } from './components/HandFingering3D';
+import { setAutoHands } from './handAssignment';
 import { Settings } from "./components/Settings";
 import AuthModal from "./AuthModal";
 import AccountModal from "./components/AccountModal";
@@ -1251,6 +1252,7 @@ const AppContent: React.FC = () => {
   const [handPoses, setHandPoses] = useState<HandPose[]>([]);
   const [showHand3D, setShowHand3D] = useState(DEFAULT_SHOW_HAND_3D);
   const [fingeringPreferences, setFingeringPreferences] = useState<FingeringPreferences>({ handSize: 'M', routing: 'auto', splitMidi: 60 });
+  useEffect(() => setAutoHands(fingeringPreferences.autoHands !== false), [fingeringPreferences.autoHands]);
   const fingeringLoadController = useRef<AbortController | null>(null);
   const audioPreloadJobRef = useRef(0);
   const [isPreloading, setIsPreloading] = useState<boolean>(false);
@@ -2055,7 +2057,7 @@ const AppContent: React.FC = () => {
       try {
         const s = JSON.parse(saved);
         if (s.showHand3D !== undefined) setShowHand3D(!!s.showHand3D);
-        if (s.fingeringPreferences && ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'].includes(s.fingeringPreferences.handSize)) setFingeringPreferences({ handSize: s.fingeringPreferences.handSize, routing: 'auto', splitMidi: s.fingeringPreferences.splitMidi ?? 60 });
+        if (s.fingeringPreferences && ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'].includes(s.fingeringPreferences.handSize)) setFingeringPreferences({ handSize: s.fingeringPreferences.handSize, routing: 'auto', splitMidi: s.fingeringPreferences.splitMidi ?? 60, autoHands: s.fingeringPreferences.autoHands !== false });
         if (s.masterVolume !== undefined) setMasterVolume(s.masterVolume);
         if (s.metronomeVolume !== undefined)
           setMetronomeVolume(s.metronomeVolume);

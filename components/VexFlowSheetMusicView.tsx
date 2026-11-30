@@ -24,7 +24,7 @@ import {
   Fraction,
   FretHandFinger,
   Modifier,
-  Annotation,
+
   StaveTie,
 } from 'vexflow';
 import {
@@ -259,6 +259,8 @@ const EMPTY_PEDAL_EVENTS: PedalEvent[] = [];
 const EMPTY_PEDAL_MARKS: PedalMark[] = [];
 
 interface PedalMark { key: string; x1: number; x2: number; y: number; closed: boolean }
+interface HairpinMark { key: string; x1: number; x2: number; y: number; type: 'cresc' | 'dim' }
+const EMPTY_HAIRPINS: HairpinMark[] = [];
 
 interface SheetMusicSystemRowProps {
   system: SystemLayout;
@@ -267,6 +269,7 @@ interface SheetMusicSystemRowProps {
   notationColor: string;
   showDynamics?: boolean;
   pedals: PedalMark[];
+  hairpins: HairpinMark[];
   octaves: any[];
   tempos: any[];
   dynamics: any[];
@@ -284,6 +287,7 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
   notationColor,
   showDynamics,
   pedals,
+  hairpins,
   octaves,
   tempos,
   dynamics,
@@ -369,7 +373,7 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
           <text
             key={tItem.key}
             x={tItem.textX}
-            y={TOP_STAVE_Y - 10}
+            y={TOP_STAVE_Y - 36}
             fontSize="13"
             fontWeight="bold"
             fontFamily="sans-serif"
@@ -386,7 +390,7 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
               x={dItem.textX}
               y={dItem.textY}
               fontFamily="'Times New Roman', Cambria, Georgia, serif"
-              fontSize="22"
+              fontSize="19"
               fontStyle="italic"
               fontWeight="900"
               dominantBaseline="central"
@@ -396,6 +400,18 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
             </text>
           </g>
         ))}
+
+        {/* Crescendo / diminuendo hairpins */}
+        {showDynamics && hairpins.map(h => {
+          const open = 7;
+          const [xa, xb] = h.type === 'cresc' ? [h.x1, h.x2] : [h.x2, h.x1]; // the point, then the open end
+          return (
+            <g key={h.key} stroke={notationColor} strokeWidth={1.3} fill="none">
+              <line x1={xa} y1={h.y} x2={xb} y2={h.y - open} />
+              <line x1={xa} y1={h.y} x2={xb} y2={h.y + open} />
+            </g>
+          );
+        })}
 
         {/* Sustain pedal markings: "Ped." at pedal down, "*" at pedal up */}
         {showDynamics && pedals.map(p => (
@@ -1031,18 +1047,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           }
           // Fingering numbers are drawn after the notes, from the real stem / beam positions (see drawFingering).
 
-          // Add Note Names as Annotations above the note
-          if (noteLabelType === 'noteName' && info.vexNote.keys && info.vexNote.keys.length > 0) {
-            info.vexNote.keys.forEach((k, idx) => {
-              const noteName = getNoteNameForDisplay(k, idx, info, activeMeasureKey);
-              const annotation = new Annotation(noteName);
-              annotation.setFont({ family: 'Arial, sans-serif', size: 10, weight: 'bold' });
-              annotation.setVerticalJustification(Annotation.VerticalJustify.TOP);
-              // Shift note name slightly to be clearly visible
-              annotation.setYShift(-20);
-              n.addModifier(annotation, idx);
-            });
-          }
+          // (note names are drawn with the fingering numbers below: next to the notes they name)
 
           return n;
         };
@@ -1052,11 +1057,16 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
         const rightInfoMap = new Map<string, VexFlowNoteInfo>();
         let curClefRH = measure.effectiveClefRH || 'treble';
 
-        measure.rightHand.forEach(info => {
-          const isDup = rightStaveNotes.some(sn => {
+        // index in measure.rightHand -> index in rightStaveNotes (duplicates are skipped below, so the
+        // tuplet groups, which count measure.rightHand, are mapped through this)
+        const rightStaveIdx = new Map<number, number>();
+        measure.rightHand.forEach((info, infoIdx) => {
+          const dupIdx = rightStaveNotes.findIndex(sn => {
             const rh = rightInfoMap.get(sn.getAttribute('id'));
             return rh && Math.abs(rh.timeMs - info.timeMs) < 1 && rh.midiValue === info.midiValue;
           });
+          const isDup = dupIdx >= 0;
+          if (isDup) rightStaveIdx.set(infoIdx, dupIdx);
           if (!isDup) {
             // Mid-measure clef change per beat (hanya jika ada nada sebelumnya dalam birama):
             const noteClef = info.vexNote.clef || 'treble';
@@ -1068,6 +1078,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               curClefRH = noteClef;
             }
             const sn = createStaveNote(info);
+            rightStaveIdx.set(infoIdx, rightStaveNotes.length);
             rightStaveNotes.push(sn);
             rightTickables.push(sn);
             rightInfoMap.set(info.vexNoteId, info);
@@ -1079,11 +1090,14 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
         const leftInfoMap = new Map<string, VexFlowNoteInfo>();
         let curClefLH = measure.effectiveClefLH || 'bass';
 
-        measure.leftHand.forEach(info => {
-          const isDupInt = leftStaveNotes.some(sn => {
+        const leftStaveIdx = new Map<number, number>();
+        measure.leftHand.forEach((info, infoIdx) => {
+          const dupIntIdx = leftStaveNotes.findIndex(sn => {
             const lh = leftInfoMap.get(sn.getAttribute('id'));
             return lh && Math.abs(lh.timeMs - info.timeMs) < 1 && lh.midiValue === info.midiValue;
           });
+          const isDupInt = dupIntIdx >= 0;
+          if (isDupInt) leftStaveIdx.set(infoIdx, dupIntIdx);
           const isDupAcross = !isDrum && rightStaveNotes.some(sn => {
             const rh = rightInfoMap.get(sn.getAttribute('id'));
             return rh && Math.abs(rh.timeMs - info.timeMs) < 1 && rh.midiValue === info.midiValue;
@@ -1099,6 +1113,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               curClefLH = noteClef;
             }
             const sn = createStaveNote(info);
+            leftStaveIdx.set(infoIdx, leftStaveNotes.length);
             leftStaveNotes.push(sn);
             leftTickables.push(sn);
             leftInfoMap.set(info.vexNoteId, info);
@@ -1106,7 +1121,75 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
         });
 
         // Beams
-        const buildBeams = (notesArr: StaveNote[], ts: TimeSignatureInfo, tupletGroups: VexFlowTupletGroup[], hand: 'right' | 'left') => {
+        // A beam over notes that zigzag far up and down (a chord high above, a single note far below,
+        // again and again) lies flat and drags every stem out to it: long stems, the beam crossing
+        // the other notes. Such a beam is split into groups that stay within about an octave and a
+        // half; a note left alone keeps its flag and its own stem direction. A run that keeps
+        // rising or falling (an arpeggio) stays one sloped beam.
+        const BEAM_SPREAD_LINES = 5; // staff lines (a line is a third)
+        const keyRange = (n: StaveNote) => {
+          const lines = n.getKeyProps().map(k => k.line);
+          return { lo: Math.min(...lines), hi: Math.max(...lines) };
+        };
+        const spreadOf = (chunk: StaveNote[]) => {
+          const r = chunk.map(keyRange);
+          const his = r.map(x => x.hi);
+          const los = r.map(x => x.lo);
+          // stems up hang from the top notes, stems down from the bottom ones: the better of the two
+          return Math.min(Math.max(...his) - Math.min(...his), Math.max(...los) - Math.min(...los));
+        };
+        const isMonotonic = (chunk: StaveNote[]) => {
+          let dir = 0;
+          for (let i = 1; i < chunk.length; i++) {
+            const a = keyRange(chunk[i - 1]);
+            const c = keyRange(chunk[i]);
+            const sgn = Math.sign((c.lo + c.hi) - (a.lo + a.hi));
+            if (sgn && dir && sgn !== dir) return false;
+            if (sgn) dir = sgn;
+          }
+          return true;
+        };
+        const naturalStem = (n: StaveNote) => {
+          const lines = n.getKeyProps().map(k => k.line);
+          const above = lines.filter(l => l >= 2).length;
+          const below = lines.length - above;
+          if (above !== below) return above > below ? StaveNote.STEM_DOWN : StaveNote.STEM_UP;
+          const far = lines.reduce((f, l) => (Math.abs(l - 2) > Math.abs(f - 2) ? l : f), 2);
+          return far >= 2 ? StaveNote.STEM_DOWN : StaveNote.STEM_UP;
+        };
+        const splitWideBeams = (beams: Beam[]): Beam[] => {
+          if (isDrum) return beams;
+          const out: Beam[] = [];
+          beams.forEach(b => {
+            const ns = b.getNotes() as StaveNote[];
+            if (ns.length < 2 || spreadOf(ns) <= BEAM_SPREAD_LINES || isMonotonic(ns)) {
+              out.push(b);
+              return;
+            }
+            const chunks: StaveNote[][] = [[ns[0]]];
+            for (let i = 1; i < ns.length; i++) {
+              const cur = chunks[chunks.length - 1];
+              if (spreadOf([...cur, ns[i]]) > BEAM_SPREAD_LINES) chunks.push([ns[i]]);
+              else cur.push(ns[i]);
+            }
+            chunks.forEach(chunk => {
+              if (chunk.length > 1) {
+                try {
+                  out.push(new Beam(chunk, true));
+                } catch (e) {
+                  console.warn('Could not split beam:', e);
+                }
+              } else {
+                chunk[0].setBeam(null as any);
+                chunk[0].setStemDirection(naturalStem(chunk[0]));
+              }
+            });
+          });
+          return out;
+        };
+
+        const buildBeams = (notesArr: StaveNote[], ts: TimeSignatureInfo, tupletGroups: VexFlowTupletGroup[], hand: 'right' | 'left') => splitWideBeams(buildBeamsRaw(notesArr, ts, tupletGroups, hand));
+        const buildBeamsRaw = (notesArr: StaveNote[], ts: TimeSignatureInfo, tupletGroups: VexFlowTupletGroup[], hand: 'right' | 'left') => {
           if (notesArr.length === 0) return [];
 
           const beams: Beam[] = [];
@@ -1450,17 +1533,23 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
         };
 
         const effTime = measure.effectiveTimeSignature || vexFlowData.timeSignature;
-        const rightBeams = buildBeams(rightStaveNotes, effTime, measure.rightHandTuplets || [], 'right');
-        const leftBeams = buildBeams(leftStaveNotes, effTime, measure.leftHandTuplets || [], 'left');
+        const remapTuplets = (groups: VexFlowTupletGroup[], idx: Map<number, number>) =>
+          groups.map(g => ({ ...g, indices: [...new Set(g.indices.map(i => idx.get(i)).filter((i): i is number => i !== undefined))] }));
+        const rightTuplets = remapTuplets(measure.rightHandTuplets || [], rightStaveIdx);
+        const leftTuplets = remapTuplets(measure.leftHandTuplets || [], leftStaveIdx);
+        const rightBeams = buildBeams(rightStaveNotes, effTime, rightTuplets, 'right');
+        const leftBeams = buildBeams(leftStaveNotes, effTime, leftTuplets, 'left');
 
         const rightTies: any[] = []; // Removed tie logic
         const leftTies: any[] = [];
 
         // Tuplets
         const createTupletObjects = (tuplets: VexFlowTupletGroup[], staveNotes: StaveNote[]) => {
-          return tuplets.map(g => {
+          return tuplets.flatMap(g => {
             const tNotes = g.indices.map(idx => staveNotes[idx]).filter(Boolean);
-            if (tNotes.length === 0) return new Tuplet([]);
+            // a group that lost notes on the way (rests merged, notes hidden) is not drawn: a lone
+            // "2" or "1" under two notes is not a tuplet
+            if (tNotes.length < 2 || (!g.numNotes && tNotes.length !== 3)) return [];
 
             const isBeamed = tNotes.some(n => n.hasBeam());
             const stemDir = tNotes[0].getStemDirection();
@@ -1476,18 +1565,18 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               y_offset: yOffset,
               ratioed: false, // engraving convention: just the number (6, 7, 10), not 6:4
               // 5 in the time of 4, 7 in 4, ...: the default (3 in 2) is only right for triplets
-              ...(g.numNotes ? { num_notes: g.numNotes, notes_occupied: g.notesOccupied ?? 2 } : {}),
+              ...(g.numNotes ? { num_notes: g.numNotes, notes_occupied: g.notesOccupied ?? 2 } : { num_notes: 3, notes_occupied: 2 }),
             });
 
             tuplet.setTupletLocation(location);
             tuplet.setBracketed(!isBeamed);
 
-            return tuplet;
+            return [tuplet];
           });
         };
 
-        const rhTupletObjs = createTupletObjects(measure.rightHandTuplets || [], rightStaveNotes);
-        const lhTupletObjs = createTupletObjects(measure.leftHandTuplets || [], leftStaveNotes);
+        const rhTupletObjs = createTupletObjects(rightTuplets, rightStaveNotes);
+        const lhTupletObjs = createTupletObjects(leftTuplets, leftStaveNotes);
 
         // Format and draw voices
         const voices: Voice[] = [];
@@ -1546,39 +1635,106 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           // Fingering numbers. Placed from where the stems and beams really are, so they never sit on a
           // beam: above the stem tip (stem up) or above the highest notehead (stem down). In a chord the
           // numbers are stacked in pitch order, never on top of each other.
-          if (noteLabelType === 'fingering' && !isDrum) {
+          // Articulations read from the performance (staccato dot, accent), shown with the dynamics:
+          // centred on the notehead, on the side away from the stem.
+          if (showDynamics && !isDrum) {
+            const drawArticulations = (notesArr: StaveNote[], infoMap: Map<string, VexFlowNoteInfo>) => {
+              notesArr.forEach(sn => {
+                if (sn.isRest()) return;
+                const info = infoMap.get(sn.getAttribute('id'));
+                if (!info || !info.articulations || info.articulations.length === 0) return;
+                const ys = sn.getYs();
+                if (!ys || ys.length === 0) return;
+                const glyphW = typeof (sn as any).getGlyphWidth === 'function' ? (sn as any).getGlyphWidth() : 11;
+                const cx = (typeof sn.getNoteHeadBeginX === 'function' ? sn.getNoteHeadBeginX() : sn.getAbsoluteX()) + glyphW / 2;
+                const up = sn.getStemDirection() === StaveNote.STEM_UP;
+                const dirY = up ? 1 : -1; // away from the stem: below when the stem is up
+                let y = (up ? Math.max(...ys) : Math.min(...ys)) + dirY * 10;
+                vexCtx.save();
+                vexCtx.setFillStyle(notationColor);
+                vexCtx.setStrokeStyle(notationColor);
+                // the dot nearest the notehead, the accent outside it
+                const order = [...info.articulations].sort((a, b) => (a === 'a.' ? -1 : 0) - (b === 'a.' ? -1 : 0));
+                order.forEach(code => {
+                  if (code === 'a.') {
+                    vexCtx.beginPath();
+                    vexCtx.arc(cx, y, 1.9, 0, Math.PI * 2, false);
+                    vexCtx.fill();
+                    y += dirY * 7;
+                  } else if (code === 'a>') {
+                    const yy = y + dirY * 2;
+                    vexCtx.beginPath();
+                    vexCtx.setLineWidth(1.4);
+                    vexCtx.moveTo(cx - 5, yy - 3);
+                    vexCtx.lineTo(cx + 5, yy);
+                    vexCtx.lineTo(cx - 5, yy + 3);
+                    vexCtx.stroke();
+                    y += dirY * 10;
+                  }
+                });
+                vexCtx.restore();
+              });
+            };
+            try {
+              drawArticulations(rightStaveNotes, rightInfoMap);
+              drawArticulations(leftStaveNotes, leftInfoMap);
+            } catch (err) {
+              console.warn('Error drawing articulations in measure', globalIndex, err);
+            }
+          }
+
+          if ((noteLabelType === 'fingering' || noteLabelType === 'noteName') && !isDrum) {
+            const showNames = noteLabelType === 'noteName';
             const FINGER_FONT_PX = 11;
             const FINGER_LINE_PX = 13;
             const tupletNoteIds = new Set<string>();
-            [...(measure.rightHandTuplets || []).map(g => ({ g, arr: rightStaveNotes })), ...(measure.leftHandTuplets || []).map(g => ({ g, arr: leftStaveNotes }))]
+            [...rightTuplets.map(g => ({ g, arr: rightStaveNotes })), ...leftTuplets.map(g => ({ g, arr: leftStaveNotes }))]
               .forEach(({ g, arr }) => g.indices.forEach(idx => { const sn = arr[idx]; if (sn) tupletNoteIds.add(sn.getAttribute('id')); }));
+            // labels already drawn in this measure, so neighbouring numbers never sit on each other
+            const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+            // the tuplet numbers drawn above count as taken too
+            [...rhTupletObjs, ...lhTupletObjs].forEach((tp: any) => {
+              if (typeof tp.x_pos !== 'number' || typeof tp.y_pos !== 'number') return;
+              const tcx = tp.x_pos + (tp.width || 0) / 2;
+              placed.push({ x0: tcx - 9, x1: tcx + 9, y0: tp.y_pos - 11, y1: tp.y_pos + 9 });
+            });
             const drawFingering = (notesArr: StaveNote[], infoMap: Map<string, VexFlowNoteInfo>) => {
               notesArr.forEach(sn => {
                 if (sn.isRest()) return;
                 const info = infoMap.get(sn.getAttribute('id'));
-                if (!info || !info.fingering || info.fingering.length === 0) return;
+                if (!info) return;
+                const labels: (string | null)[] = showNames
+                  ? (info.vexNote.keys || []).map((k, idx) => getNoteNameForDisplay(k, idx, info, activeMeasureKey))
+                  : (info.fingering || []).map(f => (f && f > 0 ? String(f) : null));
+                if (labels.length === 0 || labels.every(l => !l)) return;
                 const ys = sn.getYs();
                 if (!ys || ys.length === 0) return;
                 const glyphW = typeof (sn as any).getGlyphWidth === 'function' ? (sn as any).getGlyphWidth() : 11;
                 const cx = (typeof sn.getNoteHeadBeginX === 'function' ? sn.getNoteHeadBeginX() : sn.getAbsoluteX()) + glyphW / 2;
                 let baseY = Math.min(...ys) - 9; // just above the highest notehead
+                if (showDynamics && info.articulations && info.articulations.length > 0 && sn.getStemDirection() !== StaveNote.STEM_UP) {
+                  baseY -= 9 * info.articulations.length; // above the staccato dot / accent
+                }
                 if (sn.hasStem && sn.hasStem() && sn.getStemDirection() === StaveNote.STEM_UP) {
                   const ext = sn.getStem().getExtents();
                   baseY = Math.min(baseY, Math.min(ext.topY, ext.baseY) - 5); // above the stem tip (and the beam that sits on it)
                 }
                 if (tupletNoteIds.has(sn.getAttribute('id'))) baseY -= 12; // keep clear of the tuplet number
                 // Lowest pitch nearest the note, then upwards.
-                const order = ys.map((y, i) => ({ y, f: info.fingering![i] })).sort((a, b) => b.y - a.y);
+                const order = ys.map((y, i) => ({ y, label: labels[i] })).sort((a, b) => b.y - a.y);
                 let y = baseY;
-                order.forEach(({ f }) => {
-                  if (f === undefined || f === null || f <= 0) return;
-                  const label = String(f);
+                order.forEach(({ label }) => {
+                  if (!label) return;
                   vexCtx.save();
                   vexCtx.setFont('Arial', FINGER_FONT_PX, 'bold');
                   vexCtx.setFillStyle(notationColor);
                   const w = vexCtx.measureText(label).width;
+                  const hits = (yy: number) =>
+                    placed.some(p => cx - w / 2 - 1 < p.x1 && cx + w / 2 + 1 > p.x0 && yy - FINGER_FONT_PX < p.y1 && yy + 1 > p.y0);
+                  for (let k = 0; k < 4 && hits(y); k++) y -= FINGER_LINE_PX;
                   vexCtx.fillText(label, cx - w / 2, y);
                   vexCtx.restore();
+                  placed.push({ x0: cx - w / 2 - 1, x1: cx + w / 2 + 1, y0: y - FINGER_FONT_PX, y1: y + 1 });
                   y -= FINGER_LINE_PX;
                 });
               });
@@ -1823,9 +1979,11 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
                 const firstIndices = i1.isTieStart.map((v, idx) => v ? idx : -1).filter(idx => idx !== -1);
                 if (firstIndices.length > 0) {
                   try {
+                    // (a tie running off the end of the line: VexFlow needs as many end indices as start ones)
                     const tie = new StaveTie({
                       first_note: sn1,
                       first_indices: firstIndices,
+                      last_indices: firstIndices,
                     });
                     tie.setContext(vexCtx).draw();
                   } catch (e) {
@@ -1845,6 +2003,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
                   try {
                     const tie = new StaveTie({
                       last_note: sn2,
+                      first_indices: lastIndices,
                       last_indices: lastIndices,
                     });
                     tie.setContext(vexCtx).draw();
@@ -1876,7 +2035,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
     } else {
       relayoutPassesRef.current = 0;
     }
-  }, [vexFlowData, systems, width, height, instrumentMode, resolutionScale, noteLabelType, notationColor, sheetMusicZoom]);
+  }, [vexFlowData, systems, width, height, instrumentMode, resolutionScale, noteLabelType, notationColor, sheetMusicZoom, showDynamics]);
 
   // Precompute O(1) mapping from measureIndex to system & systemMeasure layout
   const measureToSystemMap = useMemo(() => {
@@ -1946,27 +2105,80 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
 
     notesWithVelocity.sort((a, b) => a.timeMs - b.timeMs);
 
-    const msPerBeat = 60000 / Math.max(30, initialTempoBpm || 120);
-    const events: { timeMs: number; dynamicMark: string; noteId: string }[] = [];
-    let lastDynamic = '';
-    let lastTimeMs = -Infinity;
-
-    for (const item of notesWithVelocity) {
-      const dyn = getDynamicFromVelocity(item.velocity);
-      // Cukup per BEAT saja jika dinamika berubah nyata (minimal interval 1 beat)
-      if (!lastDynamic || (dyn !== lastDynamic && item.timeMs - lastTimeMs >= msPerBeat * 0.9)) {
-        events.push({
-          timeMs: item.timeMs,
-          dynamicMark: dyn,
-          noteId: item.noteId,
-        });
-        lastDynamic = dyn;
-        lastTimeMs = item.timeMs;
-      }
+    // A performance's velocities change from note to note (accents, voicing). The marking
+    // follows the general level instead: the average velocity over about two seconds, and a
+    // new level is only marked when it lasts (short swells do not get their own marking).
+    const SMOOTH_MS = 1000;
+    const MIN_RUN_MS = 1800;
+    const n = notesWithVelocity.length;
+    const level: string[] = new Array(n);
+    let lo = 0;
+    let hi = 0;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const t = notesWithVelocity[i].timeMs;
+      while (hi < n && notesWithVelocity[hi].timeMs <= t + SMOOTH_MS) sum += notesWithVelocity[hi++].velocity;
+      while (notesWithVelocity[lo].timeMs < t - SMOOTH_MS) sum -= notesWithVelocity[lo++].velocity;
+      level[i] = getDynamicFromVelocity(sum / Math.max(1, hi - lo));
     }
+    // runs of one level; a run too short to matter joins the one before it
+    const runs: { start: number; end: number; mark: string }[] = [];
+    for (let i = 0; i < n; i++) {
+      const last = runs[runs.length - 1];
+      if (last && last.mark === level[i]) last.end = i;
+      else runs.push({ start: i, end: i, mark: level[i] });
+    }
+    const events: { timeMs: number; dynamicMark: string; noteId: string }[] = [];
+    let current = '';
+    runs.forEach((r, k) => {
+      const until = k + 1 < runs.length ? notesWithVelocity[runs[k + 1].start].timeMs : Infinity;
+      const length = until - notesWithVelocity[r.start].timeMs;
+      if (r.mark === current) return;
+      if (current && length < MIN_RUN_MS) return;
+      const item = notesWithVelocity[r.start];
+      events.push({ timeMs: item.timeMs, dynamicMark: r.mark, noteId: item.noteId });
+      current = r.mark;
+    });
 
     return events;
   }, [notes, vexFlowData, initialTempoBpm]);
+
+  // Crescendo / diminuendo hairpins: where the general level climbs (or falls) steadily into the
+  // next dynamic marking, a wedge runs from where the climb starts to that marking.
+  const hairpinEvents = useMemo(() => {
+    const out: { startMs: number; endMs: number; type: 'cresc' | 'dim' }[] = [];
+    if (dynamicEvents.length < 2) return out;
+    const pts = (notes || []).filter(n => n.velocity > 0).map(n => ({ t: n.timeMs, v: n.velocity })).sort((a, b) => a.t - b.t);
+    const n = pts.length;
+    if (!n) return out;
+    const sm: number[] = new Array(n);
+    let lo = 0, hi = 0, sum = 0;
+    for (let i = 0; i < n; i++) {
+      while (hi < n && pts[hi].t <= pts[i].t + 1000) sum += pts[hi++].v;
+      while (pts[lo].t < pts[i].t - 1000) sum -= pts[lo++].v;
+      sm[i] = sum / Math.max(1, hi - lo);
+    }
+    const ORDER: Record<string, number> = { ppp: 0, pp: 1, p: 2, mp: 3, mf: 4, f: 5, ff: 6, fff: 7 };
+    for (let k = 1; k < dynamicEvents.length; k++) {
+      const a = dynamicEvents[k - 1];
+      const b = dynamicEvents[k];
+      const dir = Math.sign((ORDER[b.dynamicMark] ?? 0) - (ORDER[a.dynamicMark] ?? 0));
+      if (!dir) continue;
+      // the last point before the new marking, then back while the level keeps moving that way
+      let j = -1;
+      for (let i = 0; i < n && pts[i].t <= b.timeMs; i++) j = i;
+      if (j < 0) continue;
+      let start = j;
+      while (start - 1 >= 0 && pts[start - 1].t >= a.timeMs && (dir > 0 ? sm[start - 1] <= sm[start] + 0.004 : sm[start - 1] >= sm[start] - 0.004)) start--;
+      // a real, steady change, written over at most a few seconds before the new marking
+      const from = Math.max(pts[start].t, a.timeMs + 300, b.timeMs - 5000);
+      let fromIdx = start;
+      while (fromIdx < j && pts[fromIdx].t < from) fromIdx++;
+      const change = dir * (sm[j] - sm[fromIdx]);
+      if (b.timeMs - from >= 1000 && change >= 0.05) out.push({ startMs: from, endMs: b.timeMs - 60, type: dir > 0 ? 'cresc' : 'dim' });
+    }
+    return out;
+  }, [notes, dynamicEvents]);
 
   // Tempo Events per Beat:
   // Tracked at exact beat / timeMs across the score whenever tempo changes (cukup per BEAT saja)!
@@ -1983,15 +2195,19 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
       lastTimeMs = 0;
     }
 
-    const msPerBeat = 60000 / Math.max(30, startBpm);
-    for (const te of sorted) {
+    // A recorded performance changes tempo all the time (rubato, a held fermata shows up as a
+    // very slow tempo for a moment). Only a tempo that holds for a while is marked, and only
+    // when it differs noticeably from the last one marked.
+    const MIN_HOLD_MS = 2000;
+    for (let k = 0; k < sorted.length; k++) {
+      const te = sorted[k];
       const effectiveBpm = Math.round(te.bpm * playbackTempoMultiplier);
-      // Cukup per beat saja jika tempo berubah nyata (>= 2 BPM)
-      if (Math.abs(effectiveBpm - lastBpm) >= 2 && (te.timeMs - lastTimeMs >= msPerBeat * 0.9)) {
-        events.push({ timeMs: te.timeMs, bpm: effectiveBpm });
-        lastBpm = effectiveBpm;
-        lastTimeMs = te.timeMs;
-      }
+      const holds = (k + 1 < sorted.length ? sorted[k + 1].timeMs : Infinity) - te.timeMs;
+      if (holds < MIN_HOLD_MS) continue;
+      if (lastBpm > 0 && Math.abs(effectiveBpm - lastBpm) < Math.max(4, lastBpm * 0.06)) continue;
+      events.push({ timeMs: te.timeMs, bpm: effectiveBpm });
+      lastBpm = effectiveBpm;
+      lastTimeMs = te.timeMs;
     }
 
     return events;
@@ -2015,6 +2231,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
     const tempoBySystem = new Map<number, Array<{ key: string; textX: number; bpm: number }>>();
     const dynamicsBySystem = new Map<number, Array<{ key: string; textX: number; textY: number; mark: string }>>();
     const pedalsBySystem = new Map<number, PedalMark[]>();
+    const hairpinsBySystem = new Map<number, HairpinMark[]>();
     const octavesBySystem = new Map<number, Array<{
       key: string;
       type: '8va' | '15ma' | '8vb' | '15mb';
@@ -2089,8 +2306,29 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               const progress = Math.max(0, Math.min(1, (de.timeMs - mLayout.measure.startTimeMs) / mDuration));
               targetX = mStartX + progress * Math.max(10, mWidth - 16);
             }
-            const textX = Math.max(mLayout ? mLayout.x + 4 : 4, targetX ?? 20);
-            dItems.push({ key: `dynamic-${sysIdx}-${idx}-${de.timeMs}`, textX, textY, mark: de.dynamicMark });
+            let textX = Math.max(mLayout ? mLayout.x + 4 : 4, targetX ?? 20);
+            // never on top of the previous marking
+            const prev = dItems[dItems.length - 1];
+            if (prev && textX < prev.textX + 34) {
+              if (prev.mark === de.dynamicMark) return;
+              textX = prev.textX + 34;
+            }
+            // between the staves, in the middle of the gap the notes leave around it
+            // (a VexFlow stave's top line sits 40 below its y; each stave is 40 tall)
+            const trebleBottom = TOP_STAVE_Y + 80;
+            const bassTop = TOP_STAVE_Y + VERTICAL_STAFF_SPACING + 40;
+            const mid = (trebleBottom + bassTop) / 2;
+            let lowestTreble = trebleBottom;
+            let highestBass = bassTop;
+            // (the left hand's fingering numbers / note names stack above its highest note)
+            const labelRoom = noteLabelType === 'fingering' || noteLabelType === 'noteName' ? 34 : 8;
+            for (const [, p] of notePositions) {
+              if (p.systemIndex !== sysIdx || Math.abs(p.x - textX - 8) > 30) continue;
+              if (p.y < mid) lowestTreble = Math.max(lowestTreble, p.y + 8);
+              else highestBass = Math.min(highestBass, p.y - labelRoom);
+            }
+            const y = highestBass - lowestTreble >= 18 ? (lowestTreble + highestBass) / 2 : Math.min(trebleBottom + 14, mid);
+            dItems.push({ key: `dynamic-${sysIdx}-${idx}-${de.timeMs}`, textX, textY: y, mark: de.dynamicMark });
           });
       }
       dynamicsBySystem.set(sysIdx, dItems);
@@ -2116,10 +2354,61 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           const to = Math.min(seg.endMs, systemEndTime);
           const x1 = xAtTime(from);
           const x2 = Math.max(x1 + 12, xAtTime(to));
-          pItems.push({ key: `pedal-${sysIdx}-${idx}-${seg.startMs}`, x1, x2, y: PEDAL_LINE_Y, closed: seg.endMs <= systemEndTime });
+          // under the bass staff, and under any low notes (ledger lines) along the way
+          let lowest = 0;
+          for (const [, p] of notePositions) {
+            if (p.systemIndex === sysIdx && p.x >= x1 - 12 && p.x <= x2 + 12) lowest = Math.max(lowest, p.y);
+          }
+          // (+ room for a down stem or a beam under the lowest notehead)
+          const y = Math.min(VIRTUAL_SYSTEM_HEIGHT - 6, Math.max(PEDAL_LINE_Y + 6, lowest + 34));
+          pItems.push({ key: `pedal-${sysIdx}-${idx}-${seg.startMs}`, x1, x2, y, closed: seg.endMs <= systemEndTime });
         });
       }
+      // one height for the whole line (the lowest any of its marks needs), so the pedal line does
+      // not jump up and down from one mark to the next
+      if (pItems.length > 1) {
+        const lineY = Math.max(...pItems.map(p => p.y));
+        for (let k = 0; k < pItems.length; k++) pItems[k] = { ...pItems[k], y: lineY };
+      }
+      // a pedal change (up and straight down again) is one mark, not a "*" on top of "Ped."
+      for (let k = 0; k + 1 < pItems.length; k++) {
+        if (pItems[k].closed && pItems[k + 1].x1 - pItems[k].x2 < 16) pItems[k] = { ...pItems[k], closed: false };
+      }
       pedalsBySystem.set(sysIdx, pItems);
+
+      // Hairpins, between the staves like the dynamics, never through a dynamic marking
+      const hItems: HairpinMark[] = [];
+      if (showDynamics && !isDrum && hairpinEvents.length > 0) {
+        const sysFirst = system.measures[0];
+        const sysLast = system.measures[system.measures.length - 1];
+        const xAt = (t: number): number => {
+          const m = system.measures.find(ml => t >= ml.measure.startTimeMs && t < ml.measure.endTimeMs)
+            || (t < (sysFirst?.measure.startTimeMs ?? 0) ? sysFirst : sysLast);
+          if (!m) return 4;
+          const startX = m.x + (m.isFirstInSystem ? m.noteStartX : 0);
+          const w = Math.max(10, m.width - (m.isFirstInSystem ? m.noteStartX : 0) - 12);
+          const dur = Math.max(1, m.measure.endTimeMs - m.measure.startTimeMs);
+          return startX + Math.max(0, Math.min(1, (t - m.measure.startTimeMs) / dur)) * w;
+        };
+        const trebleBottom = TOP_STAVE_Y + 80;
+        hairpinEvents.forEach((h, idx) => {
+          if (h.endMs <= systemStartTime || h.startMs >= systemEndTime) return;
+          let x1 = xAt(Math.max(h.startMs, systemStartTime));
+          let x2 = xAt(Math.min(h.endMs, systemEndTime));
+          for (const d of dItems) {
+            if (d.textX <= x1 + 4 && d.textX + 30 > x1) x1 = d.textX + 30; // start after a marking
+            if (d.textX >= x1 && d.textX - 6 < x2) x2 = d.textX - 6; // end before the next one
+          }
+          if (x2 - x1 < 24) return;
+          // just under the treble staff and its lowest notes (the left hand's fingering sits lower)
+          let lowest = trebleBottom;
+          for (const [, p] of notePositions) {
+            if (p.systemIndex === sysIdx && p.x >= x1 - 8 && p.x <= x2 + 8 && p.y < trebleBottom + 30) lowest = Math.max(lowest, p.y);
+          }
+          hItems.push({ key: `hairpin-${sysIdx}-${idx}`, x1, x2, y: lowest + 15, type: h.type });
+        });
+      }
+      hairpinsBySystem.set(sysIdx, hItems);
 
       // Octaves per Bar (Measure)
       const octItems: Array<{
@@ -2149,8 +2438,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               type: currentType,
               startX: sX,
               endX: eX,
-              textY: TOP_STAVE_Y - 14,
-              lineY: TOP_STAVE_Y - 18,
+              textY: TOP_STAVE_Y - 22, // above the measure numbers
+              lineY: TOP_STAVE_Y - 26,
               hookY: TOP_STAVE_Y - 12,
             });
           } else {
@@ -2198,8 +2487,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
       octavesBySystem.set(sysIdx, octItems);
     });
 
-    return { tempoBySystem, dynamicsBySystem, octavesBySystem, pedalsBySystem };
-  }, [systems, effectiveTempoEvents, dynamicEvents, notePositions, showDynamics, instrumentMode, pedalSegments]);
+    return { tempoBySystem, dynamicsBySystem, octavesBySystem, pedalsBySystem, hairpinsBySystem };
+  }, [systems, effectiveTempoEvents, dynamicEvents, hairpinEvents, notePositions, showDynamics, instrumentMode, pedalSegments, noteLabelType]);
 
   // Precompute measure anchors for smooth O(1) playhead interpolation without runtime note filtering
   const measureAnchorsByMeasure = useMemo(() => {
@@ -2393,13 +2682,15 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
     if (activePlaybackNotesInfo.size === 0) return map;
 
     for (const [noteId, info] of activePlaybackNotesInfo.entries()) {
-      if (info.status !== 'user_played' && info.status !== 'waiting') continue;
+      // Only a note that was really played lights up: by the computer in auto mode, otherwise by
+      // the player pressing it. A note that is merely waiting to be pressed is not highlighted.
+      if (info.status !== 'user_played') continue;
       const positions = notePositionsByNoteId.get(noteId)
         || notePositionsByNoteId.get(`${noteId}-0`)
         || (notePositions.get(noteId) ? [notePositions.get(noteId)!] : (notePositions.get(`${noteId}-0`) ? [notePositions.get(`${noteId}-0`)!] : []));
       if (!positions || positions.length === 0) continue;
 
-      const isWaiting = info.status === 'waiting';
+      const isWaiting = false;
       const highlightColor = isWaiting ? '#f59e0b' : (hitNoteColor || '#10b981');
 
       for (let pIdx = 0; pIdx < positions.length; pIdx++) {
@@ -2462,6 +2753,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
             const tempos = systemOverlayData.tempoBySystem.get(sysIdx) || EMPTY_OVERLAY_ITEMS;
             const dynamics = systemOverlayData.dynamicsBySystem.get(sysIdx) || EMPTY_OVERLAY_ITEMS;
             const pedals = systemOverlayData.pedalsBySystem.get(sysIdx) || EMPTY_PEDAL_MARKS;
+            const hairpins = systemOverlayData.hairpinsBySystem.get(sysIdx) || EMPTY_HAIRPINS;
             const highlights = activeHighlightsBySystem.get(sysIdx) || EMPTY_HIGHLIGHTS_ARRAY;
 
             return (
@@ -2476,6 +2768,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
                 tempos={tempos}
                 dynamics={dynamics}
                 pedals={pedals}
+                hairpins={hairpins}
                 playhead={playhead}
                 activeHighlights={highlights}
                 onMeasureClick={handleMeasureClick}

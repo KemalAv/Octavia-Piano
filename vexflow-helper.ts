@@ -146,7 +146,13 @@ interface TimelineNoteEvent {
     fragmentMapping: { fragmentId: string; keyIndex: number }[];
     midiValue: number;
     primaryVexFlowDuration?: { type: string, dots: number, isTriplet?: boolean };
+    /** played clearly shorter than its written value: written at full value with a staccato dot */
+    staccato?: boolean;
 }
+
+// Notes played noticeably louder than the notes around them (same hand): written with an accent.
+// Filled per render by getVexFlowRenderData.
+let ACCENTED_NOTE_IDS: Set<string> = new Set();
 
 interface TimelineRestEvent {
     type: 'rest';
@@ -252,12 +258,19 @@ function getVexFlowDuration(durationInQuarterNotes: number): { type: string, dot
     return { type: '16', dots: 0 };
 }
 
-function decomposeDuration(durationInQuarters: number): { type: string, dots: number, isTriplet?: boolean }[] {
+function decomposeDuration(durationInQuarters: number, exact = false): { type: string, dots: number, isTriplet?: boolean }[] {
     if (durationInQuarters <= 0) return [{ type: '16', dots: 0 }];
+
+    // A length in a bar snapped to a rhythm grid is written exactly: rounding 0.875 to a quarter
+    // would make the bar longer than the other hand's.
+    const onGrid = exact;
+    if (onGrid) {
+        for (const v of SORTED_ALL_DURATIONS) if (Math.abs(v - durationInQuarters) < 0.005 && DURATION_TO_VEXFLOW[v]) return [DURATION_TO_VEXFLOW[v]];
+    }
 
     // 1. Quantize directly to standard musical duration or triplet
     const quantized = quantizeMusicalDuration(durationInQuarters);
-    if (DURATION_TO_VEXFLOW[quantized]) {
+    if (!onGrid && DURATION_TO_VEXFLOW[quantized]) {
         return [DURATION_TO_VEXFLOW[quantized]];
     }
 
@@ -272,7 +285,7 @@ function decomposeDuration(durationInQuarters: number): { type: string, dots: nu
         }
     }
 
-    if (closestMatch !== null && minDiff < 0.05) {
+    if (!onGrid && closestMatch !== null && minDiff < 0.05) {
         const entry = DURATION_TO_VEXFLOW[closestMatch];
         if (entry) return [entry];
     }
@@ -287,7 +300,7 @@ function decomposeDuration(durationInQuarters: number): { type: string, dots: nu
     while (remaining > DURATION_MATCH_TOLERANCE && loopCount < MAX_LOOPS) {
         // If remaining can be quantized cleanly to a standard duration, take it and finish
         const remQuantized = quantizeMusicalDuration(remaining);
-        if (remQuantized <= remaining + 0.05 && DURATION_TO_VEXFLOW[remQuantized]) {
+        if ((!onGrid || Math.abs(remQuantized - remaining) < 0.005) && remQuantized <= remaining + 0.05 && DURATION_TO_VEXFLOW[remQuantized]) {
             results.push(DURATION_TO_VEXFLOW[remQuantized]);
             break;
         }
@@ -480,6 +493,9 @@ function processHandAndAccidentals(
     instrumentMode: 'piano' | 'drum' = 'piano'
 ): { notes: VexFlowNoteInfo[], tuplets: VexFlowTupletGroup[], finalClef: 'treble' | 'bass' | 'percussion' } {
     const handFragments = allFragmentsInMeasure.filter(n => n.hand === hand);
+    // the bar was snapped to a rhythm grid: lengths are exact and are written exactly
+    const barGrid = handFragments.length > 0 && handFragments.every(f => !!f.gridSnapped) ? Math.min(...handFragments.map(f => f.gridSnapped!)) : 0;
+    const exactBar = barGrid > 0;
     const groupedByTime = new Map<number, NoteFragment[]>();
     handFragments.forEach(note => {
         if (!groupedByTime.has(note.timeMs)) groupedByTime.set(note.timeMs, []);
@@ -522,7 +538,14 @@ function processHandAndAccidentals(
         // Kembali ke versi dulu saat tidak memakai note duration MIDI dan tidak pakai tie dll.
         // Durasi dihitung ritmis hingga not berikutnya atau akhir birama.
         let durationForGroupMs: number;
+        // A short note (an 8th or a 16th) let go well before the next one: a staccato. It is written
+        // at its full value with a dot, rather than as a shorter note and a rest.
+        const isStaccato = !showOnlyMajorRests && maxAvailableMs > 0
+            && maxNoteDurationMs / maxAvailableMs <= 0.5
+            && maxAvailableMs <= 0.55 * localMsPerQuarter && maxAvailableMs >= 0.2 * localMsPerQuarter; // 8ths and 16ths
         if (showOnlyMajorRests) {
+            durationForGroupMs = maxAvailableMs;
+        } else if (isStaccato) {
             durationForGroupMs = maxAvailableMs;
         } else if (gapInQuarters < 0.25 || (maxAvailableMs > 0 && maxNoteDurationMs / maxAvailableMs >= 0.70)) {
             // Sensitivitas celah antar-not pada mode realistis piano: gabungkan jika legato / celah kecil
@@ -537,6 +560,7 @@ function processHandAndAccidentals(
             originalNoteId: notesAtTime[0].originalNoteId,
             fragmentMapping: notesAtTime.map((note, idx) => ({ fragmentId: note.fragmentId, keyIndex: idx })),
             midiValue: Math.min(...notesAtTime.map(n => n.midi)),
+            staccato: isStaccato,
         });
         timelineCursorMs += durationForGroupMs;
     });
@@ -583,7 +607,10 @@ function processHandAndAccidentals(
         const localMsPerQuarterNote = 60000 / bpm;
         if (localMsPerQuarterNote <= 0) return;
 
-        const durationQuarters = event.durationMs / localMsPerQuarterNote;
+        let durationQuarters = event.durationMs / localMsPerQuarterNote;
+        // (in a snapped bar the length is a whole number of grid steps: measured with the local
+        // tempo it can come out a little off when the tempo changes inside the note)
+        if (exactBar) durationQuarters = Math.round(durationQuarters / barGrid) * barGrid;
         if (durationQuarters < DURATION_MATCH_TOLERANCE) return;
 
         // A note inside a 4..10-tuplet is written with its notated value (e.g. a 16th) but lasts
@@ -594,11 +621,54 @@ function processHandAndAccidentals(
 
         // When showOnlyMajorRests is enabled, never split a note into multiple tied notes;
         // determine note length as a single note directly from the beat distance between notes.
-        const decomposedDurations = tupletAssign
+        let decomposedDurations = tupletAssign
             ? decomposeDuration(tupletAssign.notatedQuarters)
             : showOnlyMajorRests
                 ? [getSingleDurationFromBeats(durationQuarters)]
-                : decomposeDuration(durationQuarters);
+                : decomposeDuration(durationQuarters, exactBar);
+
+        // A note that would be written as several tied values inside its own bar is written as
+        // one value instead (a dotted note, ...): lengthened into the rest after it when there is
+        // one, otherwise shortened, with the rest of its time written as a rest. Ties are kept
+        // only across barlines.
+        let restAfterQuarters = 0;
+        const crossesBar = event.type === 'note' && (event.notesAtTime || []).some(n => !!n.isTieStart); // the tie to the next bar stays
+        const mainIsTriplet = !!decomposedDurations[0]?.isTriplet;
+        if (event.type === 'note' && !tupletAssign && !showOnlyMajorRests && !crossesBar && !mainIsTriplet && decomposedDurations.length > 1) {
+            const d = durationQuarters;
+            const nextEvent = finalFilteredTimelineEvents[eventIndex + 1];
+            const nextRestQ = nextEvent && nextEvent.type === 'rest' && !tupletPlan.get(eventIndex + 1)
+                ? nextEvent.durationMs / localMsPerQuarterNote
+                : 0;
+            const takeFromRest = (v: number) => {
+                const taken = Math.min(nextEvent.durationMs, (v - d) * localMsPerQuarterNote);
+                nextEvent.timeMs += taken;
+                nextEvent.durationMs = Math.max(0, nextEvent.durationMs - taken);
+            };
+            // the single value nearest to the note's length, when it is close (a played length is
+            // never exact: 0.44 beats is an 8th, not a dotted 16th tied to a 32nd)
+            let nearest = STANDARD_NON_TRIPLET_DURATIONS[0];
+            for (const v of STANDARD_NON_TRIPLET_DURATIONS) if (Math.abs(v - d) < Math.abs(nearest - d)) nearest = v;
+            // (a bar snapped to a rhythm grid has exact lengths: those are written exactly, so the
+            // two hands stay aligned; rounding is only for bars left in free rhythm)
+            if (!exactBar && Math.abs(nearest - d) <= 0.15 * d) {
+                if (nearest > d && nextRestQ > 0) takeFromRest(nearest);
+                decomposedDurations = [DURATION_TO_VEXFLOW[nearest]];
+            } else {
+                // otherwise lengthened into the rest after it, or shortened with a rest after it
+                const longer = STANDARD_NON_TRIPLET_DURATIONS.filter(v => v > d && v <= d + nextRestQ + 0.01);
+                const shorter = STANDARD_NON_TRIPLET_DURATIONS.filter(v => v <= d + 0.01);
+                if (longer.length) {
+                    const v = Math.min(...longer);
+                    takeFromRest(v);
+                    decomposedDurations = [DURATION_TO_VEXFLOW[v]];
+                } else if (shorter.length) {
+                    const v = Math.max(...shorter);
+                    decomposedDurations = [DURATION_TO_VEXFLOW[v]];
+                    restAfterQuarters = d - v;
+                }
+            }
+        }
         
         let cumulativeTimeMs = event.timeMs;
         let cumulativeQuarters = 0;
@@ -740,6 +810,12 @@ function processHandAndAccidentals(
                     originalNotes: notesAtTime,
                     originalNoteIds: notesAtTime.map(n => n.originalNoteId),
                     fingering: notesAtTime.map(n => n.finger),
+                    articulations: index === 0
+                        ? [
+                            ...((event as TimelineNoteEvent).staccato ? ['a.'] : []),
+                            ...(notesAtTime.some(n => ACCENTED_NOTE_IDS.has(n.originalNoteId)) ? ['a>'] : []),
+                        ]
+                        : undefined,
                     isTieStart: notesAtTime.map(n => !showOnlyMajorRests && (index < decomposedDurations.length - 1 || !!n.isTieStart)),
                     isTieEnd: notesAtTime.map(n => !showOnlyMajorRests && (index > 0 || !!n.isTieEnd)),
                     vexNoteYPositions: noteYs,
@@ -751,6 +827,22 @@ function processHandAndAccidentals(
             cumulativeQuarters += durationValue;
             cumulativeTimeMs = event.timeMs + (cumulativeQuarters * localMsPerQuarterNote);
         });
+
+        // the time a shortened note no longer covers is written as rests
+        if (restAfterQuarters > DURATION_MATCH_TOLERANCE) {
+            const restKey = hand === 'right' ? (currentClef === 'bass' ? "d/3" : "b/4") : (currentClef === 'treble' ? "b/4" : "d/3");
+            decomposeDuration(restAfterQuarters, exactBar).forEach((rd, ri) => {
+                const ms = getDurationValue(rd) * localMsPerQuarterNote;
+                finalVexNotes.push({
+                    vexNoteId: `rest-${hand}-${event.timeMs}-after-${ri}`,
+                    hand: hand, midiValue: -1,
+                    vexNote: { keys: [restKey], duration: `${rd.type}r`, dots: rd.dots, clef: currentClef },
+                    fragmentMapping: [], timeMs: cumulativeTimeMs, durationMs: ms,
+                    isTriplet: rd.isTriplet,
+                });
+                cumulativeTimeMs += ms;
+            });
+        }
     });
 
     // Detect Tuplets mathematically
@@ -881,16 +973,41 @@ function quantizeFragmentsToBars(frags: NoteFragment[], barLines: number[], tmap
     if (!(barLen > 0)) continue;
     const onsets = idx.map(k => tmap.beatsAt(frags[k].timeMs) - base);
 
-    let grid = 0;
-    for (const g of RHYTHM_GRIDS) {
+    const fits = (g: number) => {
       let sum = 0, worst = 0;
       for (const p of onsets) {
         const e = Math.abs(p - Math.round(p / g) * g);
         sum += e; if (e > worst) worst = e;
       }
-      if (sum / onsets.length <= 0.15 * g && worst <= 0.3 * g) { grid = g; break; }
+      return sum / onsets.length <= 0.15 * g && worst <= 0.3 * g;
+    };
+    // A grid too coarse for the bar would put two notes that were clearly played one after the
+    // other (a quick grace note, a 32nd before the beat) on the same spot, and they would be drawn
+    // as one chord. Such a grid is rejected and a finer one tried.
+    const collides = (g: number) => {
+      const seen = new Map<string, number>();
+      for (let q = 0; q < idx.length; q++) {
+        const f = frags[idx[q]];
+        const key = `${f.hand}:${Math.round(onsets[q] / g)}`;
+        const prev = seen.get(key);
+        if (prev === undefined) { seen.set(key, q); continue; }
+        const other = frags[idx[prev]];
+        const early = f.timeMs < other.timeMs ? f : other;
+        const dMs = Math.abs(f.timeMs - other.timeMs);
+        // played one after the other: the earlier note is let go about when the next one comes
+        // (a rolled chord is held: its notes stay together)
+        if (dMs >= 25 && early.durationMs <= Math.max(2.5 * dMs, dMs + 60)) return true;
+      }
+      return false;
+    };
+    let grid = 0;
+    for (const g of RHYTHM_GRIDS) {
+      if (!fits(g)) continue;
+      if (collides(g)) continue;
+      grid = g;
+      break;
     }
-    if (!grid) continue; // free rhythm: keep the timing as played
+    if (!grid) continue; // free rhythm (or no grid keeps the notes apart): keep the timing as played
 
     const snap = (p: number) => Math.round(p / grid) * grid;
     idx.forEach(k => {
@@ -902,7 +1019,7 @@ function quantizeFragmentsToBars(frags: NoteFragment[], barLines: number[], tmap
       if (e <= a) e = a + grid;
       const startMs = tmap.msAt(base + a);
       const endMs = tmap.msAt(base + e);
-      out[k] = { ...f, timeMs: startMs, durationMs: Math.max(1, endMs - startMs) };
+      out[k] = { ...f, timeMs: startMs, durationMs: Math.max(1, endMs - startMs), gridSnapped: grid };
     });
   }
   return out;
@@ -998,7 +1115,17 @@ export const getVexFlowRenderData = (
     const preparedFragments = quantizedFragments.map(f => {
         const bpmVal = getBpmAtTime(f.timeMs);
         const eighthMs = (60000 / bpmVal) / 2;
-        const effectiveDur = effectiveShowOnlyMajorRests ? Math.min(f.durationMs, eighthMs) : f.durationMs;
+        let effectiveDur = effectiveShowOnlyMajorRests ? Math.min(f.durationMs, eighthMs) : f.durationMs;
+        // A note that only spills over the next barline by a hair (less than a 32nd: a grace
+        // note held a moment too long) ends at the barline: a tie to a sliver too short to be
+        // written would be a tie with no end.
+        {
+            let lo = 0, hi = effectiveBarLines.length;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (effectiveBarLines[mid] <= f.timeMs + 1) lo = mid + 1; else hi = mid; }
+            const bar = effectiveBarLines[lo];
+            const over = f.timeMs + effectiveDur - (bar ?? Infinity);
+            if (bar !== undefined && over > 0 && over < eighthMs / 4) effectiveDur = bar - f.timeMs;
+        }
         const noteEndMs = f.timeMs + effectiveDur;
         return {
             fragment: f,
@@ -1049,6 +1176,24 @@ export const getVexFlowRenderData = (
         }
         return result;
     };
+
+    // accents: louder than the general level around them (about a second either way, same hand)
+    {
+        const acc = new Set<string>();
+        for (const hand of ['left', 'right'] as const) {
+            const hs = notes.filter(n => n.hand === hand && n.velocity > 0).sort((a, b) => a.timeMs - b.timeMs);
+            let lo = 0, hi = 0, sum = 0;
+            for (let i = 0; i < hs.length; i++) {
+                const t = hs[i].timeMs;
+                while (hi < hs.length && hs[hi].timeMs <= t + 1000) sum += hs[hi++].velocity;
+                while (hs[lo].timeMs < t - 1000) sum -= hs[lo++].velocity;
+                const count = hi - lo;
+                const mean = count > 1 ? (sum - hs[i].velocity) / (count - 1) : hs[i].velocity;
+                if (count >= 4 && hs[i].velocity >= 0.55 && hs[i].velocity - mean >= 0.16) acc.add(hs[i].noteId);
+            }
+        }
+        ACCENTED_NOTE_IDS = acc;
+    }
 
     const measures: VexFlowMeasureData[] = [];
     const measureStartXList: number[] = [];
