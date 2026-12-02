@@ -31,30 +31,30 @@ export interface FineTunedWeights {
 }
 
 export const DEFAULT_FINE_TUNED_WEIGHTS: FineTunedWeights = {
-  "piano_stretch_mult": 0.4,
-  "piano_internal_stretch": 0.3,
-  "piano_leap_strain": 0.3,
-  "piano_double_stop": 0.2,
-  "piano_jackhammer": 0.3,
-  "piano_finger_flow": 1.4,
-  "piano_hand_jump": 0.8,
-  "piano_black_key_awkward": 0.4,
-  "piano_finger_independence": 0.1,
-  "piano_hand_collision": 0.3,
-  "piano_stamina_fatigue": 0.1,
-  "piano_arpeggio_sweep": 2.4,
-  "piano_octave_staccato": 2.1,
-  "piano_unison_discount": 0.5,
-  "piano_chord_buff": 0.2,
-  "drum_foot_kick": 1.2,
-  "drum_stick_jackhammer": 2.1,
-  "drum_stick_move": 1.3,
-  "drum_crossed_arms": 1.2,
-  "drum_polyrhythm": 0.3,
-  "drum_roll_fatigue": 2.7,
-  "drum_stamina_fatigue": 0.3,
-  "piano_global_factor": 0.6,
-  "drum_global_factor": 2.2
+  piano_stretch_mult: 1,
+  piano_internal_stretch: 1,
+  piano_leap_strain: 1,
+  piano_double_stop: 1,
+  piano_jackhammer: 1,
+  piano_finger_flow: 1,
+  piano_hand_jump: 1,
+  piano_black_key_awkward: 1,
+  piano_finger_independence: 1,
+  piano_hand_collision: 1,
+  piano_stamina_fatigue: 1,
+  piano_arpeggio_sweep: 1,
+  piano_octave_staccato: 1,
+  piano_unison_discount: 0.6,
+  piano_chord_buff: 1,
+  drum_foot_kick: 1,
+  drum_stick_jackhammer: 1,
+  drum_stick_move: 1,
+  drum_crossed_arms: 1,
+  drum_polyrhythm: 1,
+  drum_roll_fatigue: 1,
+  drum_stamina_fatigue: 1,
+  piano_global_factor: 1,
+  drum_global_factor: 1,
 };
 
 export const DEFAULT_ANALYSIS_CONFIG: AnalysisConfig = {
@@ -181,6 +181,27 @@ function calculateDifficultyLevels(performanceScore: number): { difficultyLevel:
   };
 }
 
+/** Inverse of calculateDifficultyLevels: the performance score that maps to `level`. */
+function levelToPerformanceScore(level: number): number {
+  const bands: [number, number, number, number][] = [
+    [1, 3, 1, 100],
+    [3, 4, 100, 225],
+    [4, 6, 225, 550],
+    [6, 8, 550, 900],
+    [8, 10, 900, 1400],
+    [10, 20, 1400, 10000],
+  ];
+  if (level <= 1) return 1;
+  for (const [a, b, lo, hi] of bands) {
+    if (level < b) {
+      const y = (level - a) / (b - a);
+      const x = (Math.pow(10, y) - 1) / 9; // inverse of norm()'s log curve
+      return lo + x * (hi - lo);
+    }
+  }
+  return 10000 * Math.pow(10, (level - 20) / 10);
+}
+
 // Map MIDI pitches to structured columns
 function getColumn(midi: number, mode: 'piano' | 'drum'): number {
   if (mode === 'drum') {
@@ -203,6 +224,7 @@ interface NoteWithCol {
   timeMs: number;
   durationMs: number;
   column: number;
+  hand: 'left' | 'right';
 }
 
 interface ChordEvent {
@@ -210,30 +232,25 @@ interface ChordEvent {
   notes: NoteWithCol[];
 }
 
-// Hand structures for simulated playback
-interface HandState {
-  lastTime: number;
-  lastCenter: number;
-  lastNotes: number[];
-  noteTimes: Map<number, number>; // midi -> timeMs
-  emaDt: number; // smoothed sustained interval (ms)
-  recentPitches: { timeMs: number; midi: number }[]; // recent notes window for static hand-span box
-}
-
-interface DrumState {
-  lhTime: number;
-  lhCol: number;
-  rhTime: number;
-  rhCol: number;
-  footTime: number;
-  lhEmaDt: number;
-  rhEmaDt: number;
-  footEmaDt: number;
-  hhFootTime: number; // hi-hat pedal (the second foot)
-  hhFootEmaDt: number;
-  stickEmaDt: number;
-  noteTimes: Map<number, number>; // col -> timeMs
-}
+/** Shape of the physical model (tuned on real songs; see analyzeMidi). */
+export const DIFF_TUNE = {
+  tau: 2800, // ms: how quickly a limb's strain drains
+  refDt: 67, // ms: an onset this soon after the last one costs its plain effort
+  speedExp: 1.21,
+  chord: 2.2, // per extra key in a chord
+  fastChord: 0.38, // double notes / chords repeated fast (thirds, octaves, chord runs)
+  shift: 0.76, // hand position shift, per white key
+  jump: 0.074, // extra for big leaps
+  coordPiano: 0.62,
+  minPaceChord: 112, // ms: no hand repeats double notes faster; faster means the hands alternate
+  foot: 1.59,
+  doublePedalDt: 150, // ms: kicks closer than this move to the second foot when it is free
+  doublePedal: 1.66, // the extra coordination of playing the kick with both feet
+  stick: 0.57,
+  coordDrum: 0.36,
+  pianoCurve: [1.401, 0.43, 0.2] as [number, number, number],
+  drumCurve: [2.37, 0.36, 0.75] as [number, number, number],
+};
 
 // ============================================================
 // PURE PHYSIOLOGICAL PHYSICAL-LIMITS DIFFICULTY ENGINE
@@ -264,7 +281,10 @@ export function analyzeMidi(
 
   if (processedNotes.length === 0) return null;
 
-  // 1. Sort notes and map them
+  // 1. Sort notes and map them. Only what the player must strike counts: onset and key.
+  // How long a note is held is ignored, and a key doubled at the same moment (two tracks
+  // playing the same note, overlapping copies) is one stroke.
+  const lastOnset = new Map<number, number>();
   const sorted: NoteWithCol[] = [...processedNotes]
     .sort((a, b) => (a.timeMs !== b.timeMs ? a.timeMs - b.timeMs : a.midi - b.midi))
     .map(n => ({
@@ -273,7 +293,15 @@ export function analyzeMidi(
       timeMs: n.timeMs,
       durationMs: n.durationMs,
       column: getColumn(n.midi, mode),
-    }));
+      hand: n.hand === 'left' || n.hand === 'right' ? n.hand : n.midi < 60 ? 'left' : 'right',
+    }))
+    .filter(n => {
+      const prev = lastOnset.get(n.midi);
+      if (prev !== undefined && n.timeMs - prev < 15) return false;
+      lastOnset.set(n.midi, n.timeMs);
+      return true;
+    });
+  if (!sorted.length) return null;
 
   const songStart = sorted[0].timeMs;
   const songEnd = sorted[sorted.length - 1].timeMs;
@@ -300,674 +328,330 @@ export function analyzeMidi(
     }
   }
 
-  // 3. Physical State & Biomechanical Strain Simulation
-  const leftHand: HandState = {
-    lastTime: -9999,
-    lastCenter: 48,
-    lastNotes: [],
-    noteTimes: new Map(),
-    emaDt: 250,
-    recentPitches: [],
+  // 3. Strain simulation.
+  //
+  // Every playing limb (piano: each hand; drums: both sticks and both feet) is followed on
+  // its own. Each of its onsets costs some effort (how many keys, how far the limb travels,
+  // how wide it stretches, ...), and that effort weighs more the less time the limb had since
+  // its previous onset. A limb's strain is a leaky sum of those efforts: a fast passage piles
+  // up, a pause lets it drain. The limbs' strains are then combined (two busy hands are harder
+  // than one), the hardest stretches of the song are found, and their weighted sum gives the
+  // rating. Speed, reach, leaps, chords and coordination thereby all count, while a long song
+  // of easy notes stays easy.
+  const STRAIN_TAU = DIFF_TUNE.tau;
+  const REF_DT = DIFF_TUNE.refDt;
+  const SPEED_EXP = DIFF_TUNE.speedExp;
+  const MIN_DT = 30;
+
+  type Limb = { strain: number; last: number; x: number; prevX: number[]; pitches: number[]; pace: number; boxLo: number; boxHi: number };
+  const newLimb = (x: number): Limb => ({ strain: 0, last: -1e9, x, prevX: [], pitches: [], pace: 400, boxLo: x, boxHi: x });
+  const pushStrain = (limb: Limb, t: number, effort: number, minPace = MIN_DT): number => {
+    const dt = Math.max(MIN_DT, t - limb.last);
+    const decay = limb.last < -1e8 ? 0 : Math.exp(-dt / STRAIN_TAU);
+    // The limb's pace: a lone grace note, turn or rolled chord in a slow piece barely moves
+    // it, a sustained run brings it down to the run's own speed.
+    if (limb.last > -1e8) {
+      const c = Math.min(1500, dt);
+      limb.pace = c < limb.pace ? 0.3 * c + 0.7 * limb.pace : 0.6 * c + 0.4 * limb.pace;
+    }
+    const speed = Math.pow(REF_DT / Math.max(limb.pace, minPace), SPEED_EXP);
+    limb.strain = limb.strain * decay + effort * Math.min(speed, 12);
+    limb.last = t;
+    return limb.strain;
   };
-  const rightHand: HandState = {
-    lastTime: -9999,
-    lastCenter: 72,
-    lastNotes: [],
-    noteTimes: new Map(),
-    emaDt: 250,
-    recentPitches: [],
-  };
-  const drumState: DrumState = {
-    lhTime: -9999,
-    lhCol: 1,
-    rhTime: -9999,
-    rhCol: 4,
-    footTime: -9999,
-    lhEmaDt: 250,
-    rhEmaDt: 250,
-    footEmaDt: 350,
-    hhFootTime: -9999,
-    hhFootEmaDt: 350,
-    stickEmaDt: 200,
-    noteTimes: new Map(),
-  };
+  const strainAt = (limb: Limb, t: number): number =>
+    limb.last < -1e8 ? 0 : limb.strain * Math.exp(-Math.max(0, t - limb.last) / STRAIN_TAU);
 
   const noteStrains = new Map<string, number>();
   const flowStrains: number[] = [];
   const chordSizes: number[] = [];
+  const eventStrain: { t: number; s: number }[] = [];
   let trillCount = 0;
   let staircaseCount = 0;
   const colHistory: number[] = [];
 
-  const lhActiveNotes: { midi: number; endTime: number }[] = [];
-  const rhActiveNotes: { midi: number; endTime: number }[] = [];
-  let pianoFatigue = 0;
-  let pianoLastTime = -9999;
-  let drumFatigue = 0;
-  let drumLastTime = -9999;
-
-  const isBlackKey = (m: number): boolean => [1, 3, 6, 8, 10].includes(m % 12);
-
-  for (const event of chordEvents) {
-    const t = event.timeMs;
-    const N = event.notes.length;
-    chordSizes.push(N);
-
-    if (mode === 'piano') {
-      // ------------------------------------------------------------
-      // PIANO PHYSICAL SIMULATION
-      // ------------------------------------------------------------
-      const overloadPenalty = N > 10 ? 25.0 : 0;
-      const pitches = [...event.notes].sort((a, b) => a.midi - b.midi);
-      let lhNotes: NoteWithCol[] = [];
-      let rhNotes: NoteWithCol[] = [];
-
-      // Detect parallel octave unison across the keyboard (e.g. 2-hand practice scales and arpeggios)
-      const isParallelUnison =
-        pitches.length === 2 && [12, 24].includes(Math.abs(pitches[1].midi - pitches[0].midi));
-
-      // Gentle home-register relaxation when a hand has been idle (>300ms)
-      if (leftHand.lastTime > 0 && t - leftHand.lastTime > 300) {
-        leftHand.lastCenter = 0.8 * leftHand.lastCenter + 0.2 * 50;
+  const trackPatterns = (ev: ChordEvent) => {
+    for (const note of ev.notes) {
+      colHistory.push(note.column);
+      if (colHistory.length > 4) colHistory.shift();
+      if (colHistory.length === 4) {
+        const [c0, c1, c2, c3] = colHistory;
+        if (c0 === c2 && c1 === c3 && c0 !== c1) trillCount++;
+        if ((c0 < c1 && c1 < c2 && c2 < c3) || (c0 > c1 && c1 > c2 && c2 > c3)) staircaseCount++;
       }
-      if (rightHand.lastTime > 0 && t - rightHand.lastTime > 300) {
-        rightHand.lastCenter = 0.8 * rightHand.lastCenter + 0.2 * 70;
-      }
+    }
+  };
 
-      if (N === 1) {
-        const note = pitches[0];
-        // Register gravity around C4 (60) prevents one hand from stealing the entire keyboard
-        // during rising broken chords (e.g. Bach Prelude in C Major)
-        const registerBias = (note.midi - 60) * 0.35;
-        const distL = Math.abs(note.midi - leftHand.lastCenter) + registerBias;
-        const distR = Math.abs(note.midi - rightHand.lastCenter) - registerBias;
-        if (distL < distR) {
-          lhNotes = [note];
+  if (mode === 'piano') {
+    // Position of a key in white-key widths: the hand feels E-F as wide as C-D.
+    const POS = [0.5, 1, 1.5, 2, 2.5, 3.5, 4, 4.5, 5, 5.5, 6, 6.5];
+    const kx = (m: number) => 7 * Math.floor(m / 12) + POS[((m % 12) + 12) % 12];
+    const isBlack = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+
+    // Each hand's onsets (notes the file gives that hand, struck within 35 ms, are one chord).
+    const hands: Record<'left' | 'right', ChordEvent[]> = { left: [], right: [] };
+    for (const ev of chordEvents) {
+      chordSizes.push(ev.notes.length);
+      trackPatterns(ev);
+    }
+    // A rolled chord (notes chained within 55 ms, one way, under one hand position) is
+    // placed as one chord, not played as a run.
+    for (const side of ['left', 'right'] as const) {
+      const list = sorted.filter(n => n.hand === side);
+      let prevT = -1e9;
+      for (const n of list) {
+        const last = hands[side][hands[side].length - 1];
+        let join = false;
+        if (last && !last.notes.some(o => o.midi === n.midi)) {
+          if (n.timeMs - last.timeMs <= 35) join = true;
+          else if (n.timeMs - prevT <= 55 && last.notes.length < 5) {
+            const ms = last.notes.map(o => o.midi).concat(n.midi);
+            const dir = ms.slice(1).map((m, i) => Math.sign(m - ms[i]));
+            const oneWay = dir.every(d => d === dir[0]);
+            if (oneWay && kx(Math.max(...ms)) - kx(Math.min(...ms)) <= 7.5) join = true;
+          }
+        }
+        if (join) last.notes.push(n);
+        else hands[side].push({ timeMs: n.timeMs, notes: [n] });
+        prevT = n.timeMs;
+      }
+    }
+    const L = newLimb(kx(53));
+    const R = newLimb(kx(72));
+    type HEv = { t: number; side: 'left' | 'right'; ev: ChordEvent };
+    const all: HEv[] = [
+      ...hands.left.map(ev => ({ t: ev.timeMs, side: 'left' as const, ev })),
+      ...hands.right.map(ev => ({ t: ev.timeMs, side: 'right' as const, ev })),
+    ].sort((a, b) => a.t - b.t);
+
+    for (const { t, side, ev } of all) {
+      const limb = side === 'left' ? L : R;
+      const other = side === 'left' ? R : L;
+      const notes = ev.notes.slice().sort((a, b) => a.midi - b.midi);
+      const xs = notes.map(n => kx(n.midi));
+      const lo = xs[0];
+      const hi = xs[xs.length - 1];
+      const centre = (lo + hi) / 2;
+      const k = notes.length;
+      const dt = t - limb.last;
+
+      let effort = 1 * weights.piano_finger_flow;
+      // chords: every extra key is another finger placed at once
+      effort += DIFF_TUNE.chord * (k - 1) * weights.piano_double_stop;
+      // double notes / chords struck again fast: every finger of the chord must move at once
+      if (k >= 2 && limb.last > -1e8 && limb.pace < 220)
+        effort += DIFF_TUNE.fastChord * (k - 1) * (220 / Math.max(limb.pace, DIFF_TUNE.minPaceChord) - 1) * weights.piano_finger_independence;
+      if (k > 5) effort += 3 * (k - 5);
+      // stretch: wider than an octave (7 white keys) strains the hand
+      const span = hi - lo;
+      if (span > 7) effort += 0.5 * Math.pow(span - 7, 1.3) * weights.piano_stretch_mult;
+      for (let i = 1; i < xs.length; i++) {
+        const g = xs[i] - xs[i - 1];
+        if (g > 4) effort += 0.15 * (g - 4) * weights.piano_internal_stretch;
+      }
+      // fast octaves / big chords struck again quickly
+      if (k >= 2 && span >= 6 && dt < 220 && limb.pitches.length >= 2)
+        effort += 0.6 * (220 / Math.max(dt, MIN_DT) - 1) * weights.piano_octave_staccato;
+
+      // travel: the hand covers about an octave (thumb to little finger) without moving;
+      // only notes outside that position make it shift, and big shifts are leaps
+      const HAND = 7.5;
+      let shift = 0;
+      if (limb.last > -1e8) {
+        const nLo = Math.min(limb.boxLo, lo);
+        const nHi = Math.max(limb.boxHi, hi);
+        if (lo >= limb.boxLo && hi <= limb.boxHi) {
+          // already under the hand
+        } else if (nHi - nLo <= HAND) {
+          limb.boxLo = nLo;
+          limb.boxHi = nHi;
+        } else if (hi - lo >= HAND) {
+          shift = Math.max(0, Math.abs(centre - (limb.boxLo + limb.boxHi) / 2) - (HAND - (hi - lo)) / 2);
+          limb.boxLo = lo;
+          limb.boxHi = hi;
+        } else if (lo < limb.boxLo) {
+          shift = Math.max(0, nHi - nLo - HAND);
+          limb.boxLo = lo;
+          limb.boxHi = Math.min(nHi, lo + HAND);
         } else {
-          rhNotes = [note];
+          shift = Math.max(0, nHi - nLo - HAND);
+          limb.boxHi = hi;
+          limb.boxLo = Math.max(nLo, hi - HAND);
         }
       } else {
-        let bestSplitIdx = 0;
-        let minStrain = Infinity;
+        limb.boxLo = lo;
+        limb.boxHi = hi;
+      }
+      if (limb.last > -1e8) {
+        const move = Math.abs(centre - limb.x);
+        let travel = 0.03 * move + DIFF_TUNE.shift * shift * weights.piano_leap_strain;
+        if (shift > 3) travel += DIFF_TUNE.jump * Math.pow(shift - 3, 1.15) * weights.piano_hand_jump;
+        effort += travel;
+        flowStrains.push(travel);
+        // long one-way runs (scales, arpeggios) keep passing the thumb under
+        const longer = limb.prevX.slice(-6).concat([lo, hi]);
+        const lSpan = Math.max(...longer) - Math.min(...longer);
+        if (lSpan > 8) effort += 0.05 * (lSpan - 8) * weights.piano_arpeggio_sweep;
+        // the same key struck again: the finger must rebound
+        if (dt < 200 && notes.some(n => limb.pitches.includes(n.midi)))
+          effort += 0.25 * weights.piano_jackhammer;
+        // black / white key alternation
+        const lastBlack = limb.pitches.length ? isBlack(limb.pitches[limb.pitches.length - 1]) : false;
+        if (k === 1 && isBlack(notes[0].midi) !== lastBlack) effort += 0.08 * weights.piano_black_key_awkward;
+      }
+      // slow but full chords still take reading and placement
+      if (k >= 3 && dt > 500) effort += 0.3 * (k - 2) * weights.piano_chord_buff;
 
-        for (let i = 0; i <= N; i++) {
-          const lCand = pitches.slice(0, i);
-          const rCand = pitches.slice(i);
-          let candidateStrain = 0;
+      const s = pushStrain(limb, t, effort, k >= 2 ? DIFF_TUNE.minPaceChord : MIN_DT);
+      limb.x = centre;
+      limb.prevX.push(lo, hi);
+      if (limb.prevX.length > 16) limb.prevX.splice(0, limb.prevX.length - 16);
+      limb.pitches = notes.map(n => n.midi);
 
-          if (lCand.length > 5) candidateStrain += 40;
-          if (rCand.length > 5) candidateStrain += 40;
+      // two hands together: the second hand adds less than its own strain, more when the hands
+      // play different things than when they double each other in octaves
+      const o = strainAt(other, t);
+      let coord = DIFF_TUNE.coordPiano * weights.piano_hand_collision;
+      const otherEv = other.last > -1e8 && Math.abs(t - other.last) < 35;
+      if (otherEv && other.pitches.length === k && other.pitches.every((p, i) => Math.abs(notes[i].midi - p) % 12 === 0))
+        coord *= weights.piano_unison_discount;
+      const total = Math.max(s, o) + coord * Math.min(s, o);
+      eventStrain.push({ t, s: total });
+      for (const n of notes) noteStrains.set(n.id, total);
+    }
+  } else {
+    // Drum kit seen from the throne (right-handed): hi-hat and crash left, ride and floor tom right.
+    const PADX: Record<number, number> = { 42: -1.2, 46: -1.2, 49: -0.6, 38: 0, 48: 0.7, 45: 1.3, 41: 2.1, 51: 2.4 };
+    const padX = (m: number) => PADX[m] ?? 0;
+    const isCymbal = (m: number) => m === 42 || m === 46 || m === 51 || m === 49;
+    const RH = newLimb(padX(42));
+    const LH = newLimb(padX(38));
+    const RF = newLimb(0);
+    const LF = newLimb(0);
+    const limbs = [RH, LH, RF, LF];
+    const sticks = weights.drum_roll_fatigue;
 
-          if (lCand.length > 1) {
-            const lSpan = lCand[lCand.length - 1].midi - lCand[0].midi;
-            if (lSpan > 12) candidateStrain += (lSpan - 12) * 5;
-            if (lSpan > 15) candidateStrain += 100;
-          }
-          if (rCand.length > 1) {
-            const rSpan = rCand[rCand.length - 1].midi - rCand[0].midi;
-            if (rSpan > 12) candidateStrain += (rSpan - 12) * 5;
-            if (rSpan > 15) candidateStrain += 100;
-          }
+    for (const ev of chordEvents) {
+      const t = ev.timeMs;
+      chordSizes.push(ev.notes.length);
+      trackPatterns(ev);
+      const feet = ev.notes.filter(n => n.midi === 36 || n.midi === 44);
+      const hits = ev.notes.filter(n => n.midi !== 36 && n.midi !== 44).sort((a, b) => padX(a.midi) - padX(b.midi));
+      const touched = new Set<Limb>();
 
-          if (lCand.length > 0 && rCand.length > 0) {
-            if (lCand[lCand.length - 1].midi >= rCand[0].midi) {
-              candidateStrain += 70;
-            }
-          }
-
-          if (lCand.length > 0) {
-            const lCenter = lCand.reduce((sum, n) => sum + n.midi, 0) / lCand.length;
-            candidateStrain += Math.abs(lCenter - leftHand.lastCenter) * 0.4;
-          }
-          if (rCand.length > 0) {
-            const rCenter = rCand.reduce((sum, n) => sum + n.midi, 0) / rCand.length;
-            candidateStrain += Math.abs(rCenter - rightHand.lastCenter) * 0.4;
-          }
-
-          if (candidateStrain < minStrain) {
-            minStrain = candidateStrain;
-            bestSplitIdx = i;
+      const feetSorted = feet.slice().sort((a, b) => b.midi - a.midi); // hi-hat pedal first: it owns the left foot
+      for (const f of feetSorted) {
+        // Kicks go to the right foot; fast kicks with the left foot free alternate onto it
+        // (double pedal), just as fast single strokes alternate between the sticks.
+        let limb = f.midi === 44 ? LF : RF;
+        let doublePedal = false;
+        if (f.midi === 36 && !touched.has(LF)) {
+          const dR = t - RF.last;
+          const dL = t - LF.last;
+          if (touched.has(RF) || (dR < DIFF_TUNE.doublePedalDt && dL > dR)) {
+            limb = LF;
+            doublePedal = true;
           }
         }
-
-        lhNotes = pitches.slice(0, bestSplitIdx);
-        rhNotes = pitches.slice(bestSplitIdx);
+        let effort = DIFF_TUNE.foot * weights.drum_foot_kick;
+        if (doublePedal) effort += DIFF_TUNE.doublePedal;
+        // a double stroke with one foot (heel-toe / slide)
+        const dt = t - limb.last;
+        if (dt < 180) effort += 0.35 * (180 / Math.max(dt, MIN_DT) - 1) * weights.drum_foot_kick;
+        pushStrain(limb, t, effort);
+        noteStrains.set(f.id, effort);
+        touched.add(limb);
       }
 
-      if (pianoLastTime > 0 && t > pianoLastTime) {
-        const gap = t - pianoLastTime;
-        const silenceThreshold = 1500;
-        if (gap > silenceThreshold) {
-          pianoFatigue = Math.max(0, pianoFatigue * Math.exp(-(gap - silenceThreshold) / 1000));
-        }
-      }
-
-      const lhActive = lhActiveNotes.filter(n => n.endTime > t);
-      const rhActive = rhActiveNotes.filter(n => n.endTime > t);
-
-      let handCollisionStrain = 0;
-      let currentCenterL = leftHand.lastCenter;
-      let currentCenterR = rightHand.lastCenter;
-
-      if (lhNotes.length > 0) {
-        currentCenterL = lhNotes.reduce((sum, n) => sum + n.midi, 0) / lhNotes.length;
-      }
-      if (rhNotes.length > 0) {
-        currentCenterR = rhNotes.reduce((sum, n) => sum + n.midi, 0) / rhNotes.length;
-      }
-
-      if (lhNotes.length > 0 && rhNotes.length > 0) {
-        const centerDistance = Math.abs(currentCenterR - currentCenterL);
-        if (centerDistance < 6) {
-          handCollisionStrain = (6 - centerDistance) * 1.5 * weights.piano_hand_collision;
-        }
-      }
-
-      const processPianoHand = (
-        hand: HandState,
-        hNotes: NoteWithCol[],
-        rawCenter: number,
-        activeList: { midi: number; endTime: number }[]
-      ) => {
-        if (hNotes.length === 0) return;
-
-        const rawDt = t - hand.lastTime;
-        if (hand.lastTime > 0 && rawDt > 0) {
-          const clampedDt = Math.max(8, Math.min(1500, rawDt));
-          if (clampedDt < hand.emaDt) {
-            hand.emaDt = 0.35 * clampedDt + 0.65 * hand.emaDt;
-          } else {
-            hand.emaDt = 0.6 * clampedDt + 0.4 * hand.emaDt;
-          }
-        }
-        const effDt = Math.max(8, hand.emaDt);
-        const slowDecay =
-          effDt > 300
-            ? Math.pow(300 / effDt, 0.75)
-            : effDt < 150
-              ? Math.min(2.0, Math.pow(150 / effDt, 0.3))
-              : 1.0;
-
-        // Track recent 4-note pitch window within 800ms to detect static broken-chord hand box
-        // (e.g. Bach Prelude in C Major where fingers rock inside a fixed <=12-semitone chord position)
-        hand.recentPitches = hand.recentPitches
-          .filter(p => t - p.timeMs <= 800)
-          .slice(-4);
-        for (const n of hNotes) {
-          hand.recentPitches.push({ timeMs: t, midi: n.midi });
-        }
-        const winMidis = hand.recentPitches.map(p => p.midi);
-        const winSpan = winMidis.length ? Math.max(...winMidis) - Math.min(...winMidis) : 0;
-
-        let curCenter = rawCenter;
-        let inStaticArpeggioBox = false;
-        if (hNotes.length === 1 && winSpan <= 12 && winMidis.length >= 2) {
-          curCenter = 0.5 * (Math.min(...winMidis) + Math.max(...winMidis));
-          inStaticArpeggioBox = true;
-        }
-
-        const span =
-          hNotes.length > 1 ? hNotes[hNotes.length - 1].midi - hNotes[0].midi : 0;
-        const stretchMultiplier =
-          span > 12
-            ? 1.0 + Math.pow(span - 12, 1.15) * 0.2 * weights.piano_stretch_mult
-            : 1.0;
-
-        let internalStretchPenalty = 0;
-        if (hNotes.length > 1) {
-          for (let i = 0; i < hNotes.length - 1; i++) {
-            const gap = hNotes[i + 1].midi - hNotes[i].midi;
-            if (gap > 6) {
-              internalStretchPenalty +=
-                (gap - 6) * 0.8 * weights.piano_internal_stretch * slowDecay;
-            }
-            if (gap > 10) {
-              internalStretchPenalty +=
-                (gap - 10) * 2.5 * weights.piano_internal_stretch * slowDecay;
-            }
-          }
-        }
-
-        let jumpStrain = 0;
-        if (hand.lastTime > 0 && rawDt > 0) {
-          const dist = Math.abs(curCenter - hand.lastCenter);
-          if (dist > 1.5) {
-            jumpStrain =
-              Math.pow(dist, 1.3) *
-              Math.pow(150 / effDt, 1.1) *
-              0.18 *
-              weights.piano_hand_jump;
-          }
-        }
-
-        let doubleStopStrain = 0;
-        if (hNotes.length >= 2 && hand.lastNotes.length >= 2 && hand.lastTime > 0 && rawDt > 0) {
-          const sizeFactor = (hNotes.length + hand.lastNotes.length) / 2;
-          if (effDt <= 450) {
-            doubleStopStrain =
-              Math.pow(450 / effDt, 1.4) * sizeFactor * 2.5 * weights.piano_double_stop;
-          } else {
-            doubleStopStrain =
-              Math.pow(450 / effDt, 2.0) * sizeFactor * 2.5 * weights.piano_double_stop;
-          }
-        }
-
-        // 1. Extreme Arpeggio Lateral Sweep (Waterfall Op. 10 No. 1)
-        // Multi-octave arpeggio sweep in RH at high speed (effDt <= 95ms) spanning >= 16 semitones
-        let arpeggioSweepStrain = 0;
-        if (hNotes.length === 1 && hand === rightHand && effDt <= 95) {
-          const recentSub = hand.recentPitches
-            .filter(p => t - p.timeMs <= 450)
-            .map(p => p.midi);
-          if (recentSub.length >= 4) {
-            const subSpan = Math.max(...recentSub) - Math.min(...recentSub);
-            const netDisp = Math.abs(recentSub[recentSub.length - 1] - recentSub[0]);
-            if (subSpan >= 16 && netDisp >= 12) {
-              const clampedSpan = Math.min(19.0, subSpan);
-              const rawArp =
-                Math.pow(clampedSpan - 14, 1.25) *
-                Math.pow(90 / effDt, 1.35) *
-                weights.piano_arpeggio_sweep;
-              arpeggioSweepStrain = Math.min(11.0, rawArp);
-            }
-          }
-        }
-
-        // 2. Detached Leaping Octaves (Butterfly Etude Op. 25 No. 9)
-        // Right-hand rapid staccato octaves (span >= 12, avgDur <= 75ms, effDt <= 180ms)
-        let butterflyOctaveStrain = 0;
-        const avgDur = hNotes.reduce((sum, n) => sum + n.durationMs, 0) / hNotes.length;
-        const leapDist = Math.abs(curCenter - hand.lastCenter);
-        if (hand === rightHand && span >= 12 && avgDur <= 75 && effDt <= 180) {
-          butterflyOctaveStrain =
-            Math.pow(150 / effDt, 1.3) *
-            (1.0 + (span - 12) * 0.1) *
-            (1.0 + leapDist * 0.08) *
-            weights.piano_octave_staccato;
-        }
-
-        // Count unique held pitches excluding currently struck keys, capped at 3 fingers
-        // to avoid sustain-pedal / arpeggio-hold inflation
-        const currentMidis = new Set(hNotes.map(n => n.midi));
-        const uniqueHeldSet = new Set<number>();
-        for (const a of activeList) {
-          if (!currentMidis.has(a.midi)) uniqueHeldSet.add(a.midi);
-        }
-        const effectiveHeld = Math.min(3, uniqueHeldSet.size);
-        const heldBoxFactor = inStaticArpeggioBox ? 0.35 : 1.0;
-        const fingerIndependenceStrain =
-          effectiveHeld *
-          0.8 *
-          weights.piano_finger_independence *
-          slowDecay *
-          heldBoxFactor;
-
-        for (const note of hNotes) {
-          let jackStrain = 0;
-          const lastNoteT = hand.noteTimes.get(note.midi);
-          // True jackhammer only when the same pitch is struck consecutively OR repeated within <=250ms
-          const isConsecutiveSame = hand.lastNotes.includes(note.midi);
-          if (lastNoteT !== undefined) {
-            const dtN = t - lastNoteT;
-            if (dtN > 0 && dtN <= 800 && (isConsecutiveSame || dtN <= 250)) {
-              const smoothDtN = Math.max(8, 0.5 * dtN + 0.5 * effDt);
-              jackStrain =
-                Math.pow(150 / smoothDtN, 1.5) * 1.5 * weights.piano_jackhammer;
-            }
-          }
-
-          let flowStrain = 0;
-          let leapStrain = 0;
-          let blackKeyStrain = 0;
-
-          if (hand.lastNotes.length > 0 && hand.lastTime > 0 && rawDt > 0) {
-            const closestDist = Math.min(
-              ...hand.lastNotes.map(prevMidi => Math.abs(note.midi - prevMidi))
-            );
-            if (closestDist > 0) {
-              const effClosestDist = inStaticArpeggioBox
-                ? Math.min(closestDist, 4)
-                : closestDist;
-              flowStrain =
-                (1.0 + effClosestDist * 0.15) *
-                Math.pow(120 / effDt, 1.2) *
-                0.4 *
-                weights.piano_finger_flow;
-              flowStrains.push(flowStrain);
-            }
-
-            const lastMidi = hand.lastNotes[hand.lastNotes.length - 1];
-            const successiveInterval = Math.abs(note.midi - lastMidi);
-            if (successiveInterval > 5 && !inStaticArpeggioBox) {
-              leapStrain =
-                Math.pow(successiveInterval - 5, 1.15) *
-                Math.pow(150 / effDt, 1.1) *
-                0.15 *
-                weights.piano_leap_strain;
-            }
-
-            if (isBlackKey(note.midi) !== isBlackKey(lastMidi)) {
-              blackKeyStrain =
-                Math.pow(120 / effDt, 1.1) * 0.45 * weights.piano_black_key_awkward;
-            }
-          }
-
-          const chordBuffEff = effDt >= 350 ? weights.piano_chord_buff : 0;
-          const chordSizeBonus = (hNotes.length - 1) * (0.9 * slowDecay + chordBuffEff);
-          const fatigueMult = 1.0 + pianoFatigue * 0.005 * weights.piano_stamina_fatigue;
-
-          let totalStrain =
-            (jackStrain +
-              flowStrain +
-              leapStrain +
-              jumpStrain +
-              chordSizeBonus +
-              doubleStopStrain +
-              internalStretchPenalty +
-              fingerIndependenceStrain +
-              handCollisionStrain * slowDecay +
-              blackKeyStrain +
-              arpeggioSweepStrain +
-              butterflyOctaveStrain +
-              overloadPenalty) *
-            stretchMultiplier *
-            fatigueMult;
-
-          if (isParallelUnison) {
-            totalStrain *= weights.piano_unison_discount;
-          }
-
-          noteStrains.set(note.id, totalStrain);
-          hand.noteTimes.set(note.midi, t);
-          pianoFatigue += Math.min(10, totalStrain * 0.05);
-        }
-
-        hand.lastTime = t;
-        hand.lastCenter = curCenter;
-        hand.lastNotes = hNotes.map(n => n.midi);
-
-        hNotes.forEach(n => {
-          activeList.push({ midi: n.midi, endTime: t + n.durationMs });
-        });
-      };
-
-      processPianoHand(leftHand, lhNotes, currentCenterL, lhActive);
-      processPianoHand(rightHand, rhNotes, currentCenterR, rhActive);
-
-      lhActiveNotes.length = 0;
-      lhActiveNotes.push(...lhActive);
-      rhActiveNotes.length = 0;
-      rhActiveNotes.push(...rhActive);
-
-      pianoLastTime = t;
-
-      for (const note of event.notes) {
-        colHistory.push(note.column);
-        if (colHistory.length > 4) colHistory.shift();
-        if (colHistory.length === 4) {
-          const [c0, c1, c2, c3] = colHistory;
-          if (c0 === c2 && c1 === c3 && c0 !== c1) trillCount++;
-          if ((c0 < c1 && c1 < c2 && c2 < c3) || (c0 > c1 && c1 > c2 && c2 > c3))
-            staircaseCount++;
-        }
-      }
-    } else {
-      // ------------------------------------------------------------
-      // DRUM PHYSICAL SIMULATION
-      // ------------------------------------------------------------
-      const footNotes = event.notes.filter(n => n.column === 0);
-      const stickNotes = event.notes.filter(n => n.column > 0);
-
-      // Two feet: bass drum and hi-hat pedal, so up to two pedal hits at once. Two sticks.
-      const footOverloaded = footNotes.length > 2;
-      const sticksOverloaded = stickNotes.length > 2;
-      const overloadPenalty = (sticksOverloaded ? 30.0 : 0) + (footOverloaded ? 12.0 : 0);
-
-      if (drumLastTime > 0 && t > drumLastTime) {
-        const gap = t - drumLastTime;
-        const silenceThreshold = 1200;
-        if (gap > silenceThreshold) {
-          drumFatigue = Math.max(0, drumFatigue * Math.exp(-(gap - silenceThreshold) / 1000));
-        }
-      }
-
-      const lastStickTime = Math.max(drumState.lhTime, drumState.rhTime);
-      const dtStick = t - lastStickTime;
-      if (stickNotes.length > 0 && lastStickTime > 0 && dtStick > 0) {
-        const clampedDt = Math.max(8, Math.min(1500, dtStick));
-        drumState.stickEmaDt =
-          clampedDt < drumState.stickEmaDt
-            ? 0.35 * clampedDt + 0.65 * drumState.stickEmaDt
-            : 0.6 * clampedDt + 0.4 * drumState.stickEmaDt;
-      }
-      const effStickDt = Math.max(8, drumState.stickEmaDt);
-      const slowDecay = effStickDt > 300 ? Math.pow(300 / effStickDt, 0.75) : 1.0;
-
-      let polyrhythmStrain = 0;
-      if (footNotes.length > 0 && stickNotes.length > 0) {
-        polyrhythmStrain = 1.5 * weights.drum_polyrhythm * slowDecay;
-      }
-
-      let rollFatigue = 0;
-      if (stickNotes.length > 0 && lastStickTime > 0 && effStickDt > 0 && effStickDt < 120) {
-        rollFatigue =
-          Math.pow(120 / effStickDt, 1.35) *
-          ((120 - effStickDt) / 120) *
-          0.8 *
-          weights.drum_roll_fatigue;
-      }
-
-      const fatigueMult = 1.0 + drumFatigue * 0.005 * weights.drum_stamina_fatigue;
-
-      for (const fn of footNotes) {
-        const hh = fn.midi === 44;
-        const lastFootT = hh ? drumState.hhFootTime : drumState.footTime;
-        const lastFootEma = hh ? drumState.hhFootEmaDt : drumState.footEmaDt;
-        const dtF = t - lastFootT;
-        let footEma = lastFootEma;
-        if (lastFootT > 0 && dtF > 0) {
-          const clampedDt = Math.max(8, Math.min(1500, dtF));
-          footEma =
-            clampedDt < lastFootEma
-              ? 0.35 * clampedDt + 0.65 * lastFootEma
-              : 0.6 * clampedDt + 0.4 * lastFootEma;
-          if (hh) drumState.hhFootEmaDt = footEma;
-          else drumState.footEmaDt = footEma;
-        }
-        const effDtF = Math.max(8, footEma);
-        const footStrain =
-          effDtF <= 1200
-            ? Math.pow(150 / effDtF, 1.35) * 1.6 * weights.drum_foot_kick
-            : 0.5 * (1200 / effDtF);
-
-        const totalStrain = (footStrain + polyrhythmStrain + overloadPenalty) * fatigueMult;
-        noteStrains.set(fn.id, totalStrain);
-        if (hh) drumState.hhFootTime = t;
-        else drumState.footTime = t;
-        drumState.noteTimes.set(fn.column, t);
-        drumFatigue += Math.min(8, totalStrain * 0.04);
-      }
-
-      let lhHits: NoteWithCol[] = [];
-      let rhHits: NoteWithCol[] = [];
-
-      if (stickNotes.length === 1) {
-        const note = stickNotes[0];
-        const lhIdle = t - drumState.lhTime;
-        const rhIdle = t - drumState.rhTime;
-        if (Math.abs(lhIdle - rhIdle) > 150) {
-          if (lhIdle > rhIdle) lhHits = [note];
-          else rhHits = [note];
+      // stick assignment
+      let lh: NoteWithCol[] = [];
+      let rh: NoteWithCol[] = [];
+      if (hits.length === 1) {
+        const n = hits[0];
+        const x = padX(n.midi);
+        const cost = (limb: Limb, isRight: boolean) => {
+          const dt = Math.max(MIN_DT, t - limb.last);
+          let c = 140 / dt + 0.25 * Math.abs(x - limb.x);
+          if (isCymbal(n.midi) && n.midi !== 49 && !isRight) c += 0.35; // hats / ride: right hand by habit
+          if (!isCymbal(n.midi) && isRight && x < 0.3) c += 0.1; // snare: left hand by habit
+          return c;
+        };
+        if (cost(RH, true) <= cost(LH, false)) rh = [n];
+        else lh = [n];
+      } else if (hits.length === 2) {
+        const [a, b] = hits;
+        // hi-hat with snare: crossed sticks, the normal groove posture
+        if ((a.midi === 42 || a.midi === 46) && b.midi === 38) {
+          rh = [a];
+          lh = [b];
         } else {
-          if (note.column <= 2) lhHits = [note];
-          else rhHits = [note];
+          lh = [a];
+          rh = [b];
         }
-      } else if (stickNotes.length === 2) {
-        const sortedSticks = [...stickNotes].sort((a, b) => a.column - b.column);
-        lhHits = [sortedSticks[0]];
-        rhHits = [sortedSticks[1]];
-      } else if (stickNotes.length > 2) {
-        lhHits = stickNotes.slice(0, Math.floor(stickNotes.length / 2));
-        rhHits = stickNotes.slice(Math.floor(stickNotes.length / 2));
+      } else if (hits.length > 2) {
+        lh = hits.slice(0, Math.floor(hits.length / 2));
+        rh = hits.slice(Math.floor(hits.length / 2));
+      }
+      for (const [limb, list] of [[LH, lh], [RH, rh]] as [Limb, NoteWithCol[]][]) {
+        if (!list.length) continue;
+        const x = list.reduce((s, n) => s + padX(n.midi), 0) / list.length;
+        let effort = DIFF_TUNE.stick * sticks;
+        if (list.length > 1) effort += 2.5 * (list.length - 1); // more pads than one stick can hit
+        if (limb.last > -1e8) {
+          const move = Math.abs(x - limb.x);
+          const mv = 0.35 * move * weights.drum_stick_move;
+          effort += mv;
+          if (mv > 0) flowStrains.push(mv);
+          const dt = t - limb.last;
+          // fast single-hand repeats on one surface (no alternation possible)
+          if (move === 0 && dt < 160) effort += 0.2 * (160 / Math.max(dt, MIN_DT) - 1) * weights.drum_stick_jackhammer;
+        }
+        // arms crossed the other way round (left hand right of the right hand)
+        const otherHand = limb === LH ? RH : LH;
+        const lx = limb === LH ? x : otherHand.x;
+        const rx = limb === LH ? otherHand.x : x;
+        if (lx > rx + 0.5 && !(limb === LH && list[0].midi === 38) && otherHand.last > t - 300)
+          effort += 0.4 * weights.drum_crossed_arms;
+        pushStrain(limb, t, effort);
+        for (const n of list) noteStrains.set(n.id, effort);
+        limb.x = x;
+        touched.add(limb);
       }
 
-      let crossedArmStrain = 0;
-      if (lhHits.length > 0 && rhHits.length > 0) {
-        if (lhHits[0].column > rhHits[0].column) {
-          crossedArmStrain = 4.0 * weights.drum_crossed_arms * slowDecay;
-        }
-      }
-
-      for (const note of lhHits) {
-        const dtL = t - drumState.lhTime;
-        if (drumState.lhTime > 0 && dtL > 0) {
-          const clampedDt = Math.max(8, Math.min(1500, dtL));
-          drumState.lhEmaDt =
-            clampedDt < drumState.lhEmaDt
-              ? 0.35 * clampedDt + 0.65 * drumState.lhEmaDt
-              : 0.6 * clampedDt + 0.4 * drumState.lhEmaDt;
-        }
-        const effDtL = Math.max(8, drumState.lhEmaDt);
-        let jackStrain = 0;
-        let moveStrain = 0;
-
-        if (drumState.lhTime > 0 && dtL > 0) {
-          if (note.column === drumState.lhCol) {
-            jackStrain = Math.pow(140 / effDtL, 1.35) * 1.3 * weights.drum_stick_jackhammer;
-          } else {
-            const dist = Math.abs(note.column - drumState.lhCol);
-            moveStrain =
-              Math.pow(dist, 1.1) *
-              Math.pow(120 / effDtL, 1.1) *
-              0.45 *
-              weights.drum_stick_move;
-            flowStrains.push(moveStrain);
-          }
-        }
-
-        const totalStrain =
-          (jackStrain +
-            moveStrain +
-            rollFatigue +
-            polyrhythmStrain +
-            crossedArmStrain +
-            0.6 * slowDecay +
-            overloadPenalty) *
-          fatigueMult;
-        noteStrains.set(note.id, totalStrain);
-        drumState.lhTime = t;
-        drumState.lhCol = note.column;
-        drumState.noteTimes.set(note.column, t);
-        drumFatigue += Math.min(8, totalStrain * 0.04);
-      }
-
-      for (const note of rhHits) {
-        const dtR = t - drumState.rhTime;
-        if (drumState.rhTime > 0 && dtR > 0) {
-          const clampedDt = Math.max(8, Math.min(1500, dtR));
-          drumState.rhEmaDt =
-            clampedDt < drumState.rhEmaDt
-              ? 0.35 * clampedDt + 0.65 * drumState.rhEmaDt
-              : 0.6 * clampedDt + 0.4 * drumState.rhEmaDt;
-        }
-        const effDtR = Math.max(8, drumState.rhEmaDt);
-        let jackStrain = 0;
-        let moveStrain = 0;
-
-        if (drumState.rhTime > 0 && dtR > 0) {
-          if (note.column === drumState.rhCol) {
-            jackStrain = Math.pow(140 / effDtR, 1.35) * 1.3 * weights.drum_stick_jackhammer;
-          } else {
-            const dist = Math.abs(note.column - drumState.rhCol);
-            moveStrain =
-              Math.pow(dist, 1.1) *
-              Math.pow(120 / effDtR, 1.1) *
-              0.45 *
-              weights.drum_stick_move;
-            flowStrains.push(moveStrain);
-          }
-        }
-
-        const totalStrain =
-          (jackStrain +
-            moveStrain +
-            rollFatigue +
-            polyrhythmStrain +
-            crossedArmStrain +
-            0.6 * slowDecay +
-            overloadPenalty) *
-          fatigueMult;
-        noteStrains.set(note.id, totalStrain);
-        drumState.rhTime = t;
-        drumState.rhCol = note.column;
-        drumState.noteTimes.set(note.column, t);
-        drumFatigue += Math.min(8, totalStrain * 0.04);
-      }
-
-      drumLastTime = t;
-
-      for (const note of event.notes) {
-        colHistory.push(note.column);
-        if (colHistory.length > 4) colHistory.shift();
-        if (colHistory.length === 4) {
-          const [c0, c1, c2, c3] = colHistory;
-          if (c0 === c2 && c1 === c3 && c0 !== c1) trillCount++;
-          if ((c0 < c1 && c1 < c2 && c2 < c3) || (c0 > c1 && c1 > c2 && c2 > c3))
-            staircaseCount++;
-        }
-      }
+      // limbs together: each extra busy limb adds part of its strain (independence)
+      const ss = limbs.map(l => strainAt(l, t)).sort((a, b) => b - a);
+      const coord = DIFF_TUNE.coordDrum * weights.drum_polyrhythm;
+      const total = ss[0] + coord * (0.5 * ss[1] + 0.3 * ss[2] + 0.15 * ss[3]);
+      eventStrain.push({ t, s: total });
+      for (const n of ev.notes) noteStrains.set(n.id, total);
     }
   }
 
-  // 4. Segment Strain Evaluation (400ms sections with logarithmic event-density scaling)
+  // 4. Section peaks (400 ms) and local densities
   const segmentDuration = 400;
   const segmentStrains: number[] = [];
   const localDensities: number[] = [];
-
-  if (songEnd - songStart <= segmentDuration) {
-    let maxS = 0;
-    for (const n of sorted) {
-      const sVal = noteStrains.get(n.id) || 0;
-      if (sVal > maxS) maxS = sVal;
-    }
-    const densityMult = 1 + 0.18 * Math.log2(Math.max(1, chordEvents.length / 2));
-    segmentStrains.push(maxS * densityMult);
-    localDensities.push(sorted.length / Math.max(0.05, (songEnd - songStart) / 1000));
-  } else {
-    let noteIdx = 0;
-    let evIdx = 0;
-    for (let tSeg = songStart; tSeg < songEnd; tSeg += segmentDuration) {
+  {
+    let ni = 0;
+    let ei = 0;
+    for (let tSeg = songStart; tSeg <= songEnd; tSeg += segmentDuration) {
       const segEnd = tSeg + segmentDuration;
-      let maxS = 0;
-      let countInSeg = 0;
-
-      while (noteIdx < sorted.length && sorted[noteIdx].timeMs < segEnd) {
-        if (sorted[noteIdx].timeMs >= tSeg) {
-          countInSeg++;
-          const sVal = noteStrains.get(sorted[noteIdx].id) || 0;
-          if (sVal > maxS) maxS = sVal;
-        }
-        noteIdx++;
+      let count = 0;
+      while (ni < sorted.length && sorted[ni].timeMs < segEnd) {
+        count++;
+        ni++;
       }
-
-      let evCountInSeg = 0;
-      while (evIdx < chordEvents.length && chordEvents[evIdx].timeMs < segEnd) {
-        if (chordEvents[evIdx].timeMs >= tSeg) evCountInSeg++;
-        evIdx++;
+      let peak = 0;
+      while (ei < eventStrain.length && eventStrain[ei].t < segEnd) {
+        if (eventStrain[ei].s > peak) peak = eventStrain[ei].s;
+        ei++;
       }
-
-      if (countInSeg > 0) {
-        const densityMult = 1 + 0.18 * Math.log2(Math.max(1, evCountInSeg / 2));
-        segmentStrains.push(maxS * densityMult);
-        localDensities.push(countInSeg / (segmentDuration / 1000));
-      } else {
-        segmentStrains.push(0);
-        localDensities.push(0);
-      }
+      segmentStrains.push(peak);
+      localDensities.push(count / (segmentDuration / 1000));
     }
   }
 
-  // 5. Pattern Repetition & Exponential Decay Weighting Over All Segments
+  // 5. Pattern repetition
   let patternRepPenalty = 0;
   if (sorted.length >= 8) {
     const window = 4;
@@ -983,30 +667,26 @@ export function analyzeMidi(
     patternRepPenalty = repeats / (sorted.length - window);
   }
 
+  // The hardest sections weigh most; how long the song stays hard adds stamina.
   const sortedStrains = [...segmentStrains].sort((a, b) => b - a);
+  const DECAY = 0.96;
   let decayedSum = 0;
-  let weightSum = 0;
-  for (let r = 0; r < sortedStrains.length; r++) {
-    const w = Math.pow(0.94, r);
-    decayedSum += sortedStrains[r] * w;
-    weightSum += w;
-  }
+  for (let r = 0; r < sortedStrains.length; r++) decayedSum += sortedStrains[r] * Math.pow(DECAY, r);
+  let rating = decayedSum * (1 - DECAY); // ~ average of the hardest ~10 s
+  const top = sortedStrains[0] || 0;
+  const sustained = sortedStrains.filter(s => s >= top * 0.6).length * (segmentDuration / 1000);
+  const stamina = mode === 'drum' ? weights.drum_stamina_fatigue : weights.piano_stamina_fatigue;
+  rating *= 1 + 0.06 * stamina * Math.log2(1 + sustained / 30);
 
-  // Compensate only when high speed compresses many chord events into fewer 400ms segments
-  const expectedSegments = Math.max(sortedStrains.length, Math.floor(chordEvents.length / 2.5));
-  if (expectedSegments > sortedStrains.length && weightSum > 0) {
-    const targetWeightSum = (1 - Math.pow(0.94, expectedSegments)) / (1 - 0.94);
-    decayedSum = decayedSum * (targetWeightSum / weightSum);
-  }
-
-  const calibrationFactor =
-    mode === 'drum' ? weights.drum_global_factor : weights.piano_global_factor;
-  let performanceScore = Math.max(1, Math.round(calibrationFactor * Math.pow(decayedSum, 1.22)));
-
+  const calibrationFactor = mode === 'drum' ? weights.drum_global_factor : weights.piano_global_factor;
+  rating *= calibrationFactor;
   const totalNotes = sorted.length;
-  if (totalNotes < 30) {
-    performanceScore = Math.max(1, Math.round(performanceScore * (totalNotes / 30)));
-  }
+  if (totalNotes < 30) rating *= totalNotes / 30;
+
+  // rating -> level (1 easy ... 10 virtuoso, above is legendary), stored as performance score
+  const [ca, cp, cr] = mode === 'drum' ? DIFF_TUNE.drumCurve : DIFF_TUNE.pianoCurve;
+  const level = 1 + ca * Math.pow(Math.max(0, rating - cr), cp);
+  const performanceScore = Math.max(1, Math.round(levelToPerformanceScore(level)));
 
   // 6. Calculate level & stars from the final score
   const { difficultyLevel, starLevel } = calculateDifficultyLevels(performanceScore);
@@ -1017,7 +697,7 @@ export function analyzeMidi(
   const density = norm(peakDensity * 0.6 + avgDensity * 0.4, 0.1, 40);
 
   const topStrains = sortedStrains.slice(0, Math.max(1, Math.floor(sortedStrains.length * 0.2)));
-  const physicalEffort = norm(avg(topStrains), 0, 15);
+  const physicalEffort = norm(avg(topStrains), 0, 30);
 
   const pitches = sorted.map(n => n.midi);
   const highestNote = pitches.length ? Math.max(...pitches) : 0;
@@ -1029,7 +709,7 @@ export function analyzeMidi(
         : 0
       : new Set(sorted.map(n => n.column)).size / 5;
 
-  const chordMobility = norm(avg(flowStrains), 0, 5);
+  const chordMobility = norm(avg(flowStrains), 0, 2);
   const avgSpeed = totalNotes / (durationSec || 1);
   const arpeggioVirtuosity = norm((staircaseCount / totalNotes) * (avgSpeed / 10), 0, 0.4);
   const trillRatio = trillCount / totalNotes;

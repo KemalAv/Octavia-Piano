@@ -610,7 +610,11 @@ function processHandAndAccidentals(
         let durationQuarters = event.durationMs / localMsPerQuarterNote;
         // (in a snapped bar the length is a whole number of grid steps: measured with the local
         // tempo it can come out a little off when the tempo changes inside the note)
-        if (exactBar) durationQuarters = Math.round(durationQuarters / barGrid) * barGrid;
+        if (exactBar) {
+            durationQuarters = Math.round(durationQuarters / barGrid) * barGrid;
+            // a note is never rounded away: at least one grid step (onsets in a snapped bar are a step apart)
+            if (event.type === 'note') durationQuarters = Math.max(barGrid, durationQuarters);
+        }
         if (durationQuarters < DURATION_MATCH_TOLERANCE) return;
 
         // A note inside a 4..10-tuplet is written with its notated value (e.g. a 16th) but lasts
@@ -647,13 +651,19 @@ function processHandAndAccidentals(
             };
             // the single value nearest to the note's length, when it is close (a played length is
             // never exact: 0.44 beats is an 8th, not a dotted 16th tied to a 32nd)
-            let nearest = STANDARD_NON_TRIPLET_DURATIONS[0];
-            for (const v of STANDARD_NON_TRIPLET_DURATIONS) if (Math.abs(v - d) < Math.abs(nearest - d)) nearest = v;
+            // (never longer than the time up to the next note or the end of the bar: a note rounded
+            // past it would push the bar over its length and shift everything after it)
+            let nearest = STANDARD_NON_TRIPLET_DURATIONS[STANDARD_NON_TRIPLET_DURATIONS.length - 1];
+            for (const v of STANDARD_NON_TRIPLET_DURATIONS) {
+                if (v > d + nextRestQ + 0.01) continue;
+                if (Math.abs(v - d) < Math.abs(nearest - d)) nearest = v;
+            }
             // (a bar snapped to a rhythm grid has exact lengths: those are written exactly, so the
             // two hands stay aligned; rounding is only for bars left in free rhythm)
             if (!exactBar && Math.abs(nearest - d) <= 0.15 * d) {
                 if (nearest > d && nextRestQ > 0) takeFromRest(nearest);
                 decomposedDurations = [DURATION_TO_VEXFLOW[nearest]];
+                if (d - nearest >= 0.1) restAfterQuarters = d - nearest; // what it no longer covers, as a rest
             } else {
                 // otherwise lengthened into the rest after it, or shortened with a rest after it
                 const longer = STANDARD_NON_TRIPLET_DURATIONS.filter(v => v > d && v <= d + nextRestQ + 0.01);

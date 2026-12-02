@@ -26,6 +26,11 @@ interface DrumViewProps {
     showDynamics?: boolean;
     showApproachCircles?: boolean;
     hasBottomDrumKit?: boolean;
+    /** Laid over another game view, full size: only the pads are drawn, and only a touch on a pad is taken
+     *  (every other touch goes through to the view underneath). The drum typer acts purely as the controller. */
+    overlay?: boolean;
+    /** overlay only: how visible the pads are (percent) */
+    overlayOpacity?: number;
     barLines?: number[];
     unitsPerBar?: number;
     unitsPerBeat?: number;
@@ -77,8 +82,12 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
     resolutionScale = 1.0,
     showDynamics = false,
     showApproachCircles = true,
+    overlay = false,
+    overlayOpacity = 100,
 }) => {
-    const currentPads = showApproachCircles ? DRUM_PADS : BOTTOM_DRUM_PADS;
+    // (the overlay uses the full drum typer layout; the half-screen kit layout is only for the old bottom kit)
+    const typerLayout = showApproachCircles || overlay;
+    const currentPads = typerLayout ? DRUM_PADS : BOTTOM_DRUM_PADS;
 
     const MIDI_TO_PAD_MAP = React.useMemo(() => {
         const map = new Map<number, DrumPadConfig>();
@@ -149,6 +158,11 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
     }, []);
 
     const activePointersRef = useRef<Map<number, string>>(new Map());
+    const containerRef = useRef<HTMLDivElement>(null);
+    // latest handlers for the native listeners below (they are attached once)
+    const handlersRef = useRef<{ down: (e: any) => void; move: (e: any) => void; up: (e: any) => void; hit: (x: number, y: number) => boolean }>({
+        down: () => {}, move: () => {}, up: () => {}, hit: () => false,
+    });
     const dragRef = useRef<{ isDragging: boolean; startX: number; startTime: number } | null>(null);
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -161,13 +175,13 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
         const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
         const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
 
-        const layoutScale = showApproachCircles ? 0.82 : 0.94;
+        const layoutScale = typerLayout ? 0.82 : 0.94;
         const centerX = dimensions.width / 2;
         const centerY = dimensions.height / 2;
 
         // Size scaled proportionally based on width and height
         const minDim = Math.min(dimensions.width, dimensions.height);
-        const r = showApproachCircles
+        const r = typerLayout
             ? Math.max(0.11 * dimensions.height, Math.min(0.15 * minDim, 50))
             : Math.max(0.135 * dimensions.height, Math.min(0.20 * minDim, 58));
 
@@ -202,7 +216,7 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
                 activePointersRef.current.set(e.pointerId, bestPad.id);
                 onPadDown(bestPad.id);
             }
-        } else if (isPaused) {
+        } else if (isPaused && !overlay) {
             dragRef.current = {
                 isDragging: true,
                 startX: e.clientX,
@@ -227,18 +241,18 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
         }
 
         // Support sliding / dragging across pads on touch screen with hysteresis
-        if (!isPaused && onPadDown && onPadUp) {
+        if ((!isPaused || overlay) && onPadDown && onPadUp) {
             const canvas = canvasRef.current;
             if (!canvas) return;
             const rect = canvas.getBoundingClientRect();
             const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
             const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
 
-            const layoutScale = showApproachCircles ? 0.82 : 0.94;
+            const layoutScale = typerLayout ? 0.82 : 0.94;
             const centerX = dimensions.width / 2;
             const centerY = dimensions.height / 2;
             const minDim = Math.min(dimensions.width, dimensions.height);
-            const r = showApproachCircles
+            const r = typerLayout
                 ? Math.max(0.11 * dimensions.height, Math.min(0.15 * minDim, 50))
                 : Math.max(0.135 * dimensions.height, Math.min(0.20 * minDim, 58));
 
@@ -333,6 +347,79 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
         }
     };
 
+    /** is this screen point on a pad? (the same hit test as a touch) */
+    const isOnPad = (clientX: number, clientY: number): boolean => {
+        const canvas = canvasRef.current;
+        if (!canvas || !dimensions.width) return false;
+        const rect = canvas.getBoundingClientRect();
+        const x = ((clientX - rect.left) / rect.width) * dimensions.width;
+        const y = ((clientY - rect.top) / rect.height) * dimensions.height;
+        const layoutScale = typerLayout ? 0.82 : 0.94;
+        const centerX = dimensions.width / 2;
+        const centerY = dimensions.height / 2;
+        const minDim = Math.min(dimensions.width, dimensions.height);
+        const r = typerLayout
+            ? Math.max(0.11 * dimensions.height, Math.min(0.15 * minDim, 50))
+            : Math.max(0.135 * dimensions.height, Math.min(0.20 * minDim, 58));
+        for (const pad of currentPads) {
+            const cx = centerX + (pad.x * dimensions.width - centerX) * layoutScale;
+            const cy = centerY + (pad.y * dimensions.height - centerY) * layoutScale;
+            const padR = pad.id === 'bass' ? r * 1.25 : r;
+            const tx = padR * 1.35 + 12;
+            const ty = padR * 1.45 + 16;
+            const dx = x - cx;
+            const dy = y - (cy + Math.min(10, padR * 0.18));
+            if ((dx * dx) / (tx * tx) + (dy * dy) / (ty * ty) <= 1) return true;
+        }
+        return false;
+    };
+    handlersRef.current = { down: handlePointerDown, move: handlePointerMove, up: handlePointerUp, hit: isOnPad };
+
+    // Overlay: the canvas lets every touch through, so these listeners (before the view underneath sees the event) take the touches that start on a pad - and everything that follows
+    // them (sliding across pads, release) - and leave all the others alone.
+    useEffect(() => {
+        if (!overlay) return;
+        // (on the document: the view underneath is not inside this component, so only a listener above
+        // both sees the touch first)
+        const host: Document = document;
+        const owned = new Set<number>();
+        const onDown = (e: PointerEvent) => {
+            // a button or a control on top of the game is its own
+            if ((e.target as Element | null)?.closest?.('button, a, input, select, textarea, [role="button"], [role="slider"]')) return;
+            if (!handlersRef.current.hit(e.clientX, e.clientY)) return;
+            owned.add(e.pointerId);
+            e.stopPropagation();
+            e.preventDefault();
+            handlersRef.current.down(e);
+        };
+        const onMove = (e: PointerEvent) => {
+            if (!owned.has(e.pointerId)) {
+                // a finger (or button) already down that slides onto a pad plays it too
+                if (e.buttons === 0 && e.pointerType === 'mouse') return;
+                if (!handlersRef.current.hit(e.clientX, e.clientY)) return;
+                owned.add(e.pointerId);
+            }
+            e.stopPropagation();
+            handlersRef.current.move(e);
+        };
+        const onUp = (e: PointerEvent) => {
+            if (!owned.has(e.pointerId)) return;
+            owned.delete(e.pointerId);
+            e.stopPropagation();
+            handlersRef.current.up(e);
+        };
+        host.addEventListener('pointerdown', onDown, true);
+        host.addEventListener('pointermove', onMove, true);
+        host.addEventListener('pointerup', onUp, true);
+        host.addEventListener('pointercancel', onUp, true);
+        return () => {
+            host.removeEventListener('pointerdown', onDown, true);
+            host.removeEventListener('pointermove', onMove, true);
+            host.removeEventListener('pointerup', onUp, true);
+            host.removeEventListener('pointercancel', onUp, true);
+        };
+    }, [overlay]);
+
     const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
         if (!isPaused || !onSeek) return;
         const delta = e.deltaX || e.deltaY;
@@ -356,9 +443,9 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
 
         ctx.scale(dpr, dpr);
 
-        const layoutScale = showApproachCircles ? 0.82 : 0.94;
+        const layoutScale = typerLayout ? 0.82 : 0.94;
         const minDim = Math.min(dimensions.width, dimensions.height);
-        const padRadius = showApproachCircles
+        const padRadius = typerLayout
             ? Math.max(0.11 * dimensions.height, Math.min(0.15 * minDim, 50))
             : Math.max(0.135 * dimensions.height, Math.min(0.20 * minDim, 58));
 
@@ -569,7 +656,7 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
                     : padRadius;
                 
                 const approachingProgress = showApproachCircles ? (padApproachingMaxProgress.get(pad.id) || 0) : 0;
-                const baseOpacity = showApproachCircles ? (drumTyperPadOpacity / 100) : 1;
+                const baseOpacity = overlay ? overlayOpacity / 100 : showApproachCircles ? (drumTyperPadOpacity / 100) : 1;
                 const finalPadOpacity = Math.max(baseOpacity, approachingProgress);
 
                 let isUserActive = false;
@@ -677,7 +764,8 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
                 ctx.restore();
             };
             {
-                const active = sliderPads ? closedRangesRef.current.find(r => currentMs >= r.start && currentMs <= r.end) : undefined;
+                // (not on the overlay: it is only the controller there, the slider belongs to the game view)
+                const active = sliderPads && !overlay ? closedRangesRef.current.find(r => currentMs >= r.start && currentMs <= r.end) : undefined;
                 if (active) {
                     const pr = padRadius;
                     const holdR = pr * 2;
@@ -773,10 +861,10 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
 
         return () => cancelAnimationFrame(animationFrameId);
 
-    }, [dimensions, drumInputMode, themeSettings, waitMode, resolutionScale, showApproachCircles]);
+    }, [dimensions, drumInputMode, themeSettings, waitMode, resolutionScale, showApproachCircles, overlay, overlayOpacity]);
 
     return (
-        <div className={`w-full h-full relative overflow-hidden touch-none ${isPaused ? 'cursor-ns-resize' : ''}`}>
+        <div ref={containerRef} className={`w-full h-full relative overflow-hidden touch-none ${isPaused && !overlay ? 'cursor-ns-resize' : ''} ${overlay ? 'pointer-events-none' : ''}`}>
 
             <canvas
                 ref={canvasRef}
@@ -787,7 +875,7 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
                 onPointerCancel={handlePointerCancel}
                 onWheel={handleWheel}
                 className="relative z-10"
-                style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+                style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', pointerEvents: overlay ? 'none' : undefined }}
             />
 
         </div>

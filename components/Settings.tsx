@@ -115,6 +115,8 @@ interface SettingsProps {
   onShowPianoKeyboardNonFallingChange?: (value: boolean) => void;
   showDrumPads?: boolean;
   onShowDrumPadsChange?: (value: boolean) => void;
+  drumPadsOverlayOpacity?: number;
+  onDrumPadsOverlayOpacityChange?: (value: number) => void;
   showDynamics?: boolean;
   onShowDynamicsChange?: (value: boolean) => void;
 }
@@ -215,6 +217,8 @@ export const Settings: React.FC<SettingsProps> = (props) => {
     onShowPianoKeyboardNonFallingChange,
     showDrumPads = false,
     onShowDrumPadsChange,
+    drumPadsOverlayOpacity = 70,
+    onDrumPadsOverlayOpacityChange,
     showDynamics = false,
     onShowDynamicsChange,
     appLanguage = 'en',
@@ -844,6 +848,20 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                 <p className="-mt-3 mb-4 text-xs text-slate-400">
                   {t.showDrumPadsDesc}
                 </p>
+                {showDrumPads && onDrumPadsOverlayOpacityChange && (
+                  <SettingRow label={`${appLanguage === 'id' ? 'Transparansi pad drum' : 'Drum pads opacity'} (${drumPadsOverlayOpacity}%)`} htmlFor="drum-pads-opacity">
+                    <input
+                      id="drum-pads-opacity"
+                      type="range"
+                      min="10"
+                      max="100"
+                      step="5"
+                      value={drumPadsOverlayOpacity}
+                      onChange={e => onDrumPadsOverlayOpacityChange(parseInt(e.target.value, 10))}
+                      className={`${rangeSliderStyle} w-40`}
+                    />
+                  </SettingRow>
+                )}
               </>
             )}
             {onShowDynamicsChange && (

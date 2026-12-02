@@ -42,6 +42,8 @@ interface DrumManiaViewProps {
     resolutionScale?: number;
     showDynamics?: boolean;
     hasBottomDrumKit?: boolean;
+    /** the drum typer is laid over this view as the controller: its own pads are not drawn */
+    hidePads?: boolean;
 }
 
 // Binary search helper to find starting note index in O(log N) time
@@ -91,6 +93,7 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
     resolutionScale = 1.0,
     showDynamics = false,
     hasBottomDrumKit = false,
+    hidePads = false,
 }) => {
     const MIDI_TO_PAD_MAP = new Map<number, DrumPadConfig>();
     DRUM_PADS.forEach(pad => {
@@ -688,7 +691,7 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
 
         render();
         return () => cancelAnimationFrame(animationFrameId);
-    }, [dimensions, drumInputMode, themeSettings, pixelsPerMillisecond, waitMode, resolutionScale, showPianoTilesBackground, pianoTilesOpacity, hasBottomDrumKit, showDynamics, zoomScale]);
+    }, [dimensions, drumInputMode, themeSettings, pixelsPerMillisecond, waitMode, resolutionScale, showPianoTilesBackground, pianoTilesOpacity, hasBottomDrumKit, hidePads, showDynamics, zoomScale]);
 
     return (
         <div className={`w-full h-full relative overflow-hidden touch-none ${isPaused ? 'cursor-ns-resize' : ''}`}>

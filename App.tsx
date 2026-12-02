@@ -2029,6 +2029,10 @@ const AppContent: React.FC = () => {
   const [lowDetailMode, setLowDetailMode] = useState<boolean>(true);
   const [showPianoKeyboardNonFalling, setShowPianoKeyboardNonFalling] = useState<boolean>(false);
   const [showDrumPads, setShowDrumPads] = useState<boolean>(false);
+  /** how visible the drum pads are over the game view (percent) */
+  const [drumPadsOverlayOpacity, setDrumPadsOverlayOpacity] = useState<number>(70);
+  // With the drum pads shown they are an overlay: the typer on top is the only controller, the game view underneath takes no pad touches
+  const noopPad = useCallback(() => {}, []);
   const [showDynamics, setShowDynamics] = useState<boolean>(false);
   const [resolutionScale, setResolutionScale] = useState<number>(1.0);
   const [zoomDirection, setZoomDirection] = useState<"normal" | "reverse">(
@@ -2115,6 +2119,7 @@ const AppContent: React.FC = () => {
         } else if (s.hidePianoKeyboardNonFalling !== undefined) {
           setShowPianoKeyboardNonFalling(!s.hidePianoKeyboardNonFalling);
         }
+        if (s.drumPadsOverlayOpacity !== undefined) setDrumPadsOverlayOpacity(s.drumPadsOverlayOpacity);
         if (s.showDrumPads !== undefined) {
           setShowDrumPads(s.showDrumPads);
         } else if (s.hideDrumPads !== undefined) {
@@ -2174,6 +2179,7 @@ const AppContent: React.FC = () => {
       resolutionScale,
       showPianoKeyboardNonFalling,
       showDrumPads,
+      drumPadsOverlayOpacity,
       showDynamics,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -2216,19 +2222,24 @@ const AppContent: React.FC = () => {
     resolutionScale,
     showPianoKeyboardNonFalling,
     showDrumPads,
+    drumPadsOverlayOpacity,
     showDynamics,
   ]);
 
+  const instrumentModeRef = useRef(instrumentMode);
+  instrumentModeRef.current = instrumentMode;
   const resetSettings = useCallback(() => {
     setFingeringPreferences({ handSize: 'M', routing: 'auto', splitMidi: 60 });
     setShowHand3D(DEFAULT_SHOW_HAND_3D);
     setShowPianoKeyboardNonFalling(false);
     setShowDrumPads(false);
+    setDrumPadsOverlayOpacity(70);
     setShowDynamics(false);
     setMasterVolume(DEFAULT_MASTER_VOLUME);
     setMetronomeVolume(DEFAULT_METRONOME_VOLUME);
     setMp3Volume(DEFAULT_MP3_VOLUME);
-    setViewMode(DEFAULT_VIEW_MODE);
+    // the default view is the instrument's own: Drum Mania for drums, the usual one for piano
+    setViewMode(instrumentModeRef.current === "drum" ? "drum_mania" : DEFAULT_VIEW_MODE);
     setNoteLabelType(DEFAULT_NOTE_LABEL_TYPE);
     setShowOnlyMajorNotes(DEFAULT_SHOW_ONLY_MAJOR_NOTES);
     setShowQwertyShortcuts(DEFAULT_SHOW_QWERTY_SHORTCUTS);
@@ -2564,12 +2575,9 @@ const AppContent: React.FC = () => {
         }
         const totalAvailableContentHeight = contentAreaDiv.clientHeight;
         const isPianoKeyboardVisible = instrumentMode !== "drum" && (viewMode === "falling" || showPianoKeyboardNonFalling);
-        const isDrumPadsVisible = instrumentMode === "drum" && viewMode !== "falling" && showDrumPads;
         const subtractHeight = isPianoKeyboardVisible
           ? (layoutConfig.whiteKeyHeight + layoutConfig.keyLabelHeight)
-          : isDrumPadsVisible
-          ? Math.round(totalAvailableContentHeight * 0.5)
-          : 0;
+          : 0; // (the drum pads are an overlay on the whole game view, they take no room)
         const actualHeightForDynamicView = Math.max(
           0,
           totalAvailableContentHeight - subtractHeight,
@@ -8496,15 +8504,6 @@ const AppContent: React.FC = () => {
                 ref={contentAreaRef}
                 className="w-full h-full flex flex-col justify-end items-center relative overflow-hidden"
               >
-                {instrumentMode === "drum" && viewMode !== "falling" && showDrumPads && (
-                  <div
-                    className="absolute bottom-0 left-0 right-0 bg-slate-950 border-t border-slate-800/80 z-0 pointer-events-none"
-                    style={{
-                      height: "50%",
-                      minHeight: "200px",
-                    }}
-                  />
-                )}
                 <div
                   className="flex flex-col justify-end relative"
                   style={{
@@ -8553,18 +8552,18 @@ const AppContent: React.FC = () => {
                         waitMode={waitMode}
                         resolutionScale={resolutionScale}
                         showDynamics={showDynamics}
-                        hasBottomDrumKit={showDrumPads}
                       />
                     ) : instrumentMode === "drum" && viewMode === "drum_mania" ? (
                       <DrumManiaView
+                        hidePads={false}
                         currentTimeMs={musicalCurrentTimeMs}
                         playbackData={notesForGame}
                         activePlaybackNotes={activePlaybackNotesInfo}
                         userActiveKeys={userActiveMidiNotes}
                         noteSpeedMultiplier={noteSpeedMultiplier}
                         drumInputMode={drumInputMode}
-                        onPadDown={handleDrumPadDown}
-                        onPadUp={handleDrumPadUp}
+                        onPadDown={showDrumPads ? noopPad : handleDrumPadDown}
+                        onPadUp={showDrumPads ? noopPad : handleDrumPadUp}
                         themeSettings={themeSettings}
                         zoomScale={zoomScale}
                         barLines={barLines}
@@ -8580,7 +8579,6 @@ const AppContent: React.FC = () => {
                         showDynamics={showDynamics}
                         showPianoTilesBackground={showPianoTilesBackground}
                         pianoTilesOpacity={themeSettings.pianoTilesOpacity}
-                        hasBottomDrumKit={showDrumPads}
                       />
                     ) : viewMode === "qwerty_mania" ? (
                       <QwertyManiaView
@@ -8801,12 +8799,8 @@ const AppContent: React.FC = () => {
                     </div>
                   ) : instrumentMode === "drum" && viewMode !== "falling" && showDrumPads ? (
                     <div
-                      className="relative flex-shrink-0 w-full bg-slate-950 border-t border-slate-800/80 z-10 shadow-2xl touch-none select-none"
-                      style={{
-                        height: "50%",
-                        minHeight: "200px",
-                        touchAction: "none",
-                      }}
+                      className="absolute inset-0 z-30 pointer-events-none select-none"
+                      style={{ touchAction: "none" }}
                     >
                       <DrumView
                         barLines={barLines}
@@ -8830,6 +8824,8 @@ const AppContent: React.FC = () => {
                         resolutionScale={resolutionScale}
                         showDynamics={showDynamics}
                         showApproachCircles={false}
+                      overlay
+                      overlayOpacity={drumPadsOverlayOpacity}
                       />
                       {Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
                         <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
@@ -9125,6 +9121,8 @@ const AppContent: React.FC = () => {
             onShowPianoKeyboardNonFallingChange={setShowPianoKeyboardNonFalling}
             showDrumPads={showDrumPads}
             onShowDrumPadsChange={setShowDrumPads}
+            drumPadsOverlayOpacity={drumPadsOverlayOpacity}
+            onDrumPadsOverlayOpacityChange={setDrumPadsOverlayOpacity}
             showDynamics={showDynamics}
             onShowDynamicsChange={setShowDynamics}
           />
@@ -9449,15 +9447,6 @@ const AppContent: React.FC = () => {
           >
             {/* TopBar overlay trigger removed, now handled by TopBar component internally */}
             <>
-              {instrumentMode === "drum" && viewMode !== "falling" && showDrumPads && (
-                <div
-                  className="absolute bottom-0 left-0 right-0 bg-slate-950 border-t border-slate-800/80 z-0 pointer-events-none"
-                  style={{
-                    height: "50%",
-                    minHeight: "200px",
-                  }}
-                />
-              )}
               <div
                 className="flex flex-col justify-end relative"
                 style={{
@@ -9488,6 +9477,7 @@ const AppContent: React.FC = () => {
                     instrumentMode === "drum" &&
                     viewMode === "drum_mania" ? (
                     <DrumManiaView
+                        hidePads={false}
                       key="freeplay-drum-mania"
                       currentTimeMs={freePlayElapsedTime}
                       playbackData={recordedNotes}
@@ -9496,8 +9486,8 @@ const AppContent: React.FC = () => {
                       userActiveKeys={userActiveMidiNotes}
                       noteSpeedMultiplier={noteSpeedMultiplier}
                       drumInputMode={drumInputMode}
-                      onPadDown={handleDrumPadDown}
-                      onPadUp={handleDrumPadUp}
+                      onPadDown={showDrumPads ? noopPad : handleDrumPadDown}
+                      onPadUp={showDrumPads ? noopPad : handleDrumPadUp}
                       themeSettings={themeSettings}
                       zoomScale={zoomScale}
                       barLines={barLines}
@@ -9513,7 +9503,6 @@ const AppContent: React.FC = () => {
                       waitMode={waitMode}
                       resolutionScale={resolutionScale}
                       showDynamics={showDynamics}
-                      hasBottomDrumKit={showDrumPads}
                     />
                   ) : isFreePlayMode &&
                     instrumentMode === "drum" &&
@@ -9631,6 +9620,7 @@ const AppContent: React.FC = () => {
                     />
                   ) : instrumentMode === "drum" && viewMode === "drum_mania" ? (
                     <DrumManiaView
+                        hidePads={false}
                       key="game-drum-mania"
                       currentTimeMs={musicalCurrentTimeMs}
                       playbackData={notesForGame}
@@ -9639,8 +9629,8 @@ const AppContent: React.FC = () => {
                       userActiveKeys={userActiveMidiNotes}
                       noteSpeedMultiplier={noteSpeedMultiplier}
                       drumInputMode={drumInputMode}
-                      onPadDown={handleDrumPadDown}
-                      onPadUp={handleDrumPadUp}
+                      onPadDown={showDrumPads ? noopPad : handleDrumPadDown}
+                      onPadUp={showDrumPads ? noopPad : handleDrumPadUp}
                       themeSettings={themeSettings}
                       zoomScale={zoomScale}
                       barLines={barLines}
@@ -9656,7 +9646,6 @@ const AppContent: React.FC = () => {
                       waitMode={waitMode}
                       resolutionScale={resolutionScale}
                       showDynamics={showDynamics}
-                      hasBottomDrumKit={showDrumPads}
                     />
                   ) : viewMode === "qwerty_mania" ? (
                     <QwertyManiaView
@@ -9878,12 +9867,8 @@ const AppContent: React.FC = () => {
                   </div>
                 ) : instrumentMode === "drum" && viewMode !== "falling" && showDrumPads ? (
                   <div
-                    className="relative flex-shrink-0 w-full bg-slate-950 border-t border-slate-800/80 z-10 shadow-2xl touch-none select-none"
-                    style={{
-                      height: "50%",
-                      minHeight: "200px",
-                      touchAction: "none",
-                    }}
+                    className="absolute inset-0 z-30 pointer-events-none select-none"
+                    style={{ touchAction: "none" }}
                   >
                     <DrumView
                       barLines={barLines}
@@ -9908,6 +9893,8 @@ const AppContent: React.FC = () => {
                       resolutionScale={resolutionScale}
                       showDynamics={showDynamics}
                       showApproachCircles={false}
+                      overlay
+                      overlayOpacity={drumPadsOverlayOpacity}
                     />
                     {Boolean((gameSettings?.isNonStop ?? false) || instrumentMode === "drum") && (
                       <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">

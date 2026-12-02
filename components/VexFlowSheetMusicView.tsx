@@ -1061,7 +1061,9 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
         // tuplet groups, which count measure.rightHand, are mapped through this)
         const rightStaveIdx = new Map<number, number>();
         measure.rightHand.forEach((info, infoIdx) => {
-          const dupIdx = rightStaveNotes.findIndex(sn => {
+          // (a duplicate is the same NOTE twice; rests all share midiValue -1 and are never duplicates)
+          const isRestInfo = info.midiValue < 0 || info.vexNote.duration.endsWith('r');
+          const dupIdx = isRestInfo ? -1 : rightStaveNotes.findIndex(sn => {
             const rh = rightInfoMap.get(sn.getAttribute('id'));
             return rh && Math.abs(rh.timeMs - info.timeMs) < 1 && rh.midiValue === info.midiValue;
           });
@@ -1092,13 +1094,14 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
 
         const leftStaveIdx = new Map<number, number>();
         measure.leftHand.forEach((info, infoIdx) => {
-          const dupIntIdx = leftStaveNotes.findIndex(sn => {
+          const isRestInfoL = info.midiValue < 0 || info.vexNote.duration.endsWith('r');
+          const dupIntIdx = isRestInfoL ? -1 : leftStaveNotes.findIndex(sn => {
             const lh = leftInfoMap.get(sn.getAttribute('id'));
             return lh && Math.abs(lh.timeMs - info.timeMs) < 1 && lh.midiValue === info.midiValue;
           });
           const isDupInt = dupIntIdx >= 0;
           if (isDupInt) leftStaveIdx.set(infoIdx, dupIntIdx);
-          const isDupAcross = !isDrum && rightStaveNotes.some(sn => {
+          const isDupAcross = !isDrum && !isRestInfoL && rightStaveNotes.some(sn => {
             const rh = rightInfoMap.get(sn.getAttribute('id'));
             return rh && Math.abs(rh.timeMs - info.timeMs) < 1 && rh.midiValue === info.midiValue;
           });
@@ -1593,7 +1596,12 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           // Format notes across the full available measure space so notes fit cleanly between start of stave
           // and end barline without leaving huge gaps or ever poking through the barline
           const availableVoiceWidth = Math.max(25, curW - (noteStartX - curX) - 14);
-          const formatter = new Formatter().joinVoices(voices);
+          // Each hand is its own voice on its own stave: joined one by one (aligned by beat when formatted
+          // together). Joining both into one context made VexFlow treat them as two voices on ONE
+          // stave and push rests and notes out of each other's way (a rest moved off its stave, a
+          // note shifted aside).
+          const formatter = new Formatter();
+          voices.forEach(v => formatter.joinVoices([v]));
           try {
             const minW = formatter.preCalculateMinTotalWidth(voices);
             if (Number.isFinite(minW)) {
