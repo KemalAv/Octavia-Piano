@@ -234,22 +234,31 @@ interface ChordEvent {
 
 /** Shape of the physical model (tuned on real songs; see analyzeMidi). */
 export const DIFF_TUNE = {
-  tau: 2800, // ms: how quickly a limb's strain drains
-  refDt: 67, // ms: an onset this soon after the last one costs its plain effort
-  speedExp: 1.21,
-  chord: 2.2, // per extra key in a chord
-  fastChord: 0.38, // double notes / chords repeated fast (thirds, octaves, chord runs)
-  shift: 0.76, // hand position shift, per white key
-  jump: 0.074, // extra for big leaps
-  coordPiano: 0.62,
-  minPaceChord: 112, // ms: no hand repeats double notes faster; faster means the hands alternate
-  foot: 1.59,
-  doublePedalDt: 150, // ms: kicks closer than this move to the second foot when it is free
-  doublePedal: 1.66, // the extra coordination of playing the kick with both feet
-  stick: 0.57,
-  coordDrum: 0.36,
-  pianoCurve: [1.401, 0.43, 0.2] as [number, number, number],
-  drumCurve: [2.37, 0.36, 0.75] as [number, number, number],
+  tau: 10977.618, // ms: how quickly a limb's strain drains
+  refDt: 39.381, // ms: an onset this soon after the last one costs its plain effort
+  speedExp: 0.831,
+  chord: 0.377, // per extra key in a chord
+  fastChord: 5.498, // double notes / chords repeated fast (thirds, octaves, chord runs)
+  shift: 1.813, // hand position shift, per white key
+  jump: 0, // extra for big leaps
+  still: 0.3, // effort of a single note in a figure that stays within 3 white keys
+  coordPiano: 1.093,
+  wideRatio: 0.305, // fast wide chords / octaves relative to fast close double notes
+  minPaceChord: 64.926, // ms: no hand repeats double notes faster; faster means the hands alternate
+  tauDrum: 27736.248, // drums: how quickly a limb's strain drains
+  speedExpDrum: 0.241, // drums: how steeply effort grows with speed
+  footDouble: 0.468, // one foot playing two kicks in quick succession
+  openHat: 0.711, // left-foot work of an open hi-hat stroke
+  foot: 0.767,
+  doublePedal: 0.592, // the extra coordination of playing the kick with both feet
+  stick: 0.948,
+  decay: 0.857, // weight of each next-hardest 400 ms section
+  typicalPiano: 0.019, // share of the typical section in the rating (piano)
+  typicalDrum: 0,
+  stamina: 0.468,
+  coordDrum: 0.787,
+  pianoCurve: [0.492,  0.44,  0] as [number, number, number],
+  drumCurve: [0.019,  0.99,  0] as [number, number, number],
 };
 
 // ============================================================
@@ -338,9 +347,9 @@ export function analyzeMidi(
   // than one), the hardest stretches of the song are found, and their weighted sum gives the
   // rating. Speed, reach, leaps, chords and coordination thereby all count, while a long song
   // of easy notes stays easy.
-  const STRAIN_TAU = DIFF_TUNE.tau;
+  const STRAIN_TAU = mode === 'drum' ? DIFF_TUNE.tauDrum : DIFF_TUNE.tau;
   const REF_DT = DIFF_TUNE.refDt;
-  const SPEED_EXP = DIFF_TUNE.speedExp;
+  const SPEED_EXP = mode === 'drum' ? DIFF_TUNE.speedExpDrum : DIFF_TUNE.speedExp;
   const MIN_DT = 30;
 
   type Limb = { strain: number; last: number; x: number; prevX: number[]; pitches: number[]; pace: number; boxLo: number; boxHi: number };
@@ -358,6 +367,20 @@ export function analyzeMidi(
     limb.strain = limb.strain * decay + effort * Math.min(speed, 12);
     limb.last = t;
     return limb.strain;
+  };
+  // What the limb's strain would become with this onset, without committing it. Limb choices
+  // (which stick, which foot) take the option that ends up least strained, so speeding a song
+  // up can never make it easier.
+  const strainIfPlayed = (limb: Limb, t: number, effort: number, minPace = MIN_DT): number => {
+    const dt = Math.max(MIN_DT, t - limb.last);
+    const decay = limb.last < -1e8 ? 0 : Math.exp(-dt / STRAIN_TAU);
+    let pace = limb.pace;
+    if (limb.last > -1e8) {
+      const c = Math.min(1500, dt);
+      pace = c < pace ? 0.3 * c + 0.7 * pace : 0.6 * c + 0.4 * pace;
+    }
+    const speed = Math.pow(REF_DT / Math.max(pace, minPace), SPEED_EXP);
+    return limb.strain * decay + effort * Math.min(speed, 12);
   };
   const strainAt = (limb: Limb, t: number): number =>
     limb.last < -1e8 ? 0 : limb.strain * Math.exp(-Math.max(0, t - limb.last) / STRAIN_TAU);
@@ -440,7 +463,9 @@ export function analyzeMidi(
       effort += DIFF_TUNE.chord * (k - 1) * weights.piano_double_stop;
       // double notes / chords struck again fast: every finger of the chord must move at once
       if (k >= 2 && limb.last > -1e8 && limb.pace < 220)
-        effort += DIFF_TUNE.fastChord * (k - 1) * (220 / Math.max(limb.pace, DIFF_TUNE.minPaceChord) - 1) * weights.piano_finger_independence;
+        // close double notes (thirds, fourths) need legato finger crossings; wide shapes
+        // (sixths, octaves) keep the hand fixed and bounce from the wrist
+        effort += DIFF_TUNE.fastChord * (hi - lo > 4 ? DIFF_TUNE.wideRatio : 1) * (k - 1) * (220 / Math.max(limb.pace, DIFF_TUNE.minPaceChord) - 1) * weights.piano_finger_independence;
       if (k > 5) effort += 3 * (k - 5);
       // stretch: wider than an octave (7 white keys) strains the hand
       const span = hi - lo;
@@ -501,6 +526,12 @@ export function analyzeMidi(
       }
       // slow but full chords still take reading and placement
       if (k >= 3 && dt > 500) effort += 0.3 * (k - 2) * weights.piano_chord_buff;
+      // a figure that stays under the fingers (trill, turn, E-D#-E-D#): the hand does not move,
+      // only the fingers rock, which is lighter than a run of the same speed
+      if (k === 1 && limb.prevX.length >= 8) {
+        const win = limb.prevX.slice(-8).concat([lo]);
+        if (Math.max(...win) - Math.min(...win) <= 3) effort *= DIFF_TUNE.still;
+      }
 
       const s = pushStrain(limb, t, effort, k >= 2 ? DIFF_TUNE.minPaceChord : MIN_DT);
       limb.x = centre;
@@ -541,42 +572,66 @@ export function analyzeMidi(
 
       const feetSorted = feet.slice().sort((a, b) => b.midi - a.midi); // hi-hat pedal first: it owns the left foot
       for (const f of feetSorted) {
-        // Kicks go to the right foot; fast kicks with the left foot free alternate onto it
-        // (double pedal), just as fast single strokes alternate between the sticks.
+        // The hi-hat pedal is the left foot. A kick is the right foot, or the left foot when it
+        // is free and that leaves the feet less strained (double pedal).
+        const footEffort = (limb: Limb, extra: number) => {
+          let e = DIFF_TUNE.foot * weights.drum_foot_kick + extra;
+          const dt = t - limb.last;
+          // a double stroke with one foot (heel-toe / slide)
+          if (dt < 180) e += DIFF_TUNE.footDouble * (180 / Math.max(dt, MIN_DT) - 1) * weights.drum_foot_kick;
+          return e;
+        };
         let limb = f.midi === 44 ? LF : RF;
-        let doublePedal = false;
+        let effort = footEffort(limb, 0);
         if (f.midi === 36 && !touched.has(LF)) {
-          const dR = t - RF.last;
-          const dL = t - LF.last;
-          if (touched.has(RF) || (dR < DIFF_TUNE.doublePedalDt && dL > dR)) {
+          const eL = footEffort(LF, DIFF_TUNE.doublePedal);
+          if (touched.has(RF) || strainIfPlayed(LF, t, eL) < strainIfPlayed(RF, t, effort)) {
             limb = LF;
-            doublePedal = true;
+            effort = eL;
           }
         }
-        let effort = DIFF_TUNE.foot * weights.drum_foot_kick;
-        if (doublePedal) effort += DIFF_TUNE.doublePedal;
-        // a double stroke with one foot (heel-toe / slide)
-        const dt = t - limb.last;
-        if (dt < 180) effort += 0.35 * (180 / Math.max(dt, MIN_DT) - 1) * weights.drum_foot_kick;
         pushStrain(limb, t, effort);
         noteStrains.set(f.id, effort);
         touched.add(limb);
       }
+      // an open hi-hat stroke: the left foot lifts the pedal and closes it again
+      if (!touched.has(LF) && hits.some(n => n.midi === 46)) {
+        pushStrain(LF, t, DIFF_TUNE.openHat);
+        touched.add(LF);
+      }
 
       // stick assignment
+      const stickEffort = (limb: Limb, list: NoteWithCol[], otherX: number, otherLast: number) => {
+        const x = list.reduce((s, n) => s + padX(n.midi), 0) / list.length;
+        let effort = DIFF_TUNE.stick * sticks;
+        if (list.length > 1) effort += 2.5 * (list.length - 1); // more pads than one stick can hit
+        let mv = 0;
+        if (limb.last > -1e8) {
+          const move = Math.abs(x - limb.x);
+          mv = 0.35 * move * weights.drum_stick_move;
+          effort += mv;
+          const dt = t - limb.last;
+          // fast single-hand repeats on one surface
+          if (move === 0 && dt < 160) effort += 0.2 * (160 / Math.max(dt, MIN_DT) - 1) * weights.drum_stick_jackhammer;
+        }
+        // arms crossed the other way round (left hand right of the right hand)
+        const isLH = limb === LH;
+        const lx = isLH ? x : otherX;
+        const rx = isLH ? otherX : x;
+        if (lx > rx + 0.5 && !(isLH && list[0].midi === 38) && otherLast > t - 300)
+          effort += 0.4 * weights.drum_crossed_arms;
+        return { effort, x, mv };
+      };
       let lh: NoteWithCol[] = [];
       let rh: NoteWithCol[] = [];
       if (hits.length === 1) {
         const n = hits[0];
-        const x = padX(n.midi);
-        const cost = (limb: Limb, isRight: boolean) => {
-          const dt = Math.max(MIN_DT, t - limb.last);
-          let c = 140 / dt + 0.25 * Math.abs(x - limb.x);
-          if (isCymbal(n.midi) && n.midi !== 49 && !isRight) c += 0.35; // hats / ride: right hand by habit
-          if (!isCymbal(n.midi) && isRight && x < 0.3) c += 0.1; // snare: left hand by habit
-          return c;
-        };
-        if (cost(RH, true) <= cost(LH, false)) rh = [n];
+        // habit: hats and ride with the right hand, snare with the left (a small preference only)
+        const habitL = isCymbal(n.midi) && n.midi !== 49 ? 0.35 : 0;
+        const habitR = !isCymbal(n.midi) && padX(n.midi) < 0.3 ? 0.1 : 0;
+        const eR = stickEffort(RH, [n], LH.x, LH.last).effort + habitR;
+        const eL = stickEffort(LH, [n], RH.x, RH.last).effort + habitL;
+        if (strainIfPlayed(RH, t, eR) <= strainIfPlayed(LH, t, eL)) rh = [n];
         else lh = [n];
       } else if (hits.length === 2) {
         const [a, b] = hits;
@@ -594,24 +649,9 @@ export function analyzeMidi(
       }
       for (const [limb, list] of [[LH, lh], [RH, rh]] as [Limb, NoteWithCol[]][]) {
         if (!list.length) continue;
-        const x = list.reduce((s, n) => s + padX(n.midi), 0) / list.length;
-        let effort = DIFF_TUNE.stick * sticks;
-        if (list.length > 1) effort += 2.5 * (list.length - 1); // more pads than one stick can hit
-        if (limb.last > -1e8) {
-          const move = Math.abs(x - limb.x);
-          const mv = 0.35 * move * weights.drum_stick_move;
-          effort += mv;
-          if (mv > 0) flowStrains.push(mv);
-          const dt = t - limb.last;
-          // fast single-hand repeats on one surface (no alternation possible)
-          if (move === 0 && dt < 160) effort += 0.2 * (160 / Math.max(dt, MIN_DT) - 1) * weights.drum_stick_jackhammer;
-        }
-        // arms crossed the other way round (left hand right of the right hand)
-        const otherHand = limb === LH ? RH : LH;
-        const lx = limb === LH ? x : otherHand.x;
-        const rx = limb === LH ? otherHand.x : x;
-        if (lx > rx + 0.5 && !(limb === LH && list[0].midi === 38) && otherHand.last > t - 300)
-          effort += 0.4 * weights.drum_crossed_arms;
+        const other = limb === LH ? RH : LH;
+        const { effort, x, mv } = stickEffort(limb, list, other.x, other.last);
+        if (mv > 0) flowStrains.push(mv);
         pushStrain(limb, t, effort);
         for (const n of list) noteStrains.set(n.id, effort);
         limb.x = x;
@@ -667,16 +707,24 @@ export function analyzeMidi(
     patternRepPenalty = repeats / (sorted.length - window);
   }
 
-  // The hardest sections weigh most; how long the song stays hard adds stamina.
+  // The hardest sections weigh most, but a song that is hard all the way through is harder
+  // than one hard bar in an easy piece: the rating blends the hardest ~10 s with the typical
+  // section of the song, and how long the song stays hard adds stamina.
   const sortedStrains = [...segmentStrains].sort((a, b) => b - a);
-  const DECAY = 0.96;
+  const DECAY = DIFF_TUNE.decay;
   let decayedSum = 0;
   for (let r = 0; r < sortedStrains.length; r++) decayedSum += sortedStrains[r] * Math.pow(DECAY, r);
-  let rating = decayedSum * (1 - DECAY); // ~ average of the hardest ~10 s
+  const peakRating = decayedSum * (1 - DECAY);
+  const playing = sortedStrains.filter(x => x > 0);
+  // typical section: the upper half of the playing sections (rests and pauses do not count)
+  const upper = playing.slice(0, Math.max(1, Math.ceil(playing.length / 2)));
+  const typical = upper.length ? avg(upper) : 0;
+  const mix = mode === 'drum' ? DIFF_TUNE.typicalDrum : DIFF_TUNE.typicalPiano;
+  let rating = (1 - mix) * peakRating + mix * typical;
   const top = sortedStrains[0] || 0;
   const sustained = sortedStrains.filter(s => s >= top * 0.6).length * (segmentDuration / 1000);
   const stamina = mode === 'drum' ? weights.drum_stamina_fatigue : weights.piano_stamina_fatigue;
-  rating *= 1 + 0.06 * stamina * Math.log2(1 + sustained / 30);
+  rating *= 1 + DIFF_TUNE.stamina * stamina * Math.log2(1 + sustained / 30);
 
   const calibrationFactor = mode === 'drum' ? weights.drum_global_factor : weights.piano_global_factor;
   rating *= calibrationFactor;

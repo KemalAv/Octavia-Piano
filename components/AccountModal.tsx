@@ -425,7 +425,7 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
       aria-labelledby="account-modal-title"
     >
       <div
-        className={`bg-slate-800/80 backdrop-blur-sm p-5 sm:p-8 md:p-10 rounded-xl shadow-2xl max-w-2xl w-full min-w-0 ring-1 ring-slate-700 flex flex-col max-h-[90vh] overflow-y-auto transform transition-all duration-300 ease-in-out ${isRendered ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
+        className={`bg-slate-800/80 backdrop-blur-sm p-4 sm:p-6 md:p-8 rounded-xl shadow-2xl max-w-5xl w-full min-w-0 ring-1 ring-slate-700 flex flex-col max-h-[96vh] overflow-y-auto transform transition-all duration-300 ease-in-out ${isRendered ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
         onClick={(e) => e.stopPropagation()}
         role="document"
       >
@@ -564,7 +564,7 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
                             {t.loadingScores}
                         </div>
                     ) : topScores.length > 0 ? (
-                        <div className="flex-grow overflow-x-auto overflow-y-auto custom-scrollbar bg-slate-900/50 rounded-lg p-2 ring-1 ring-slate-700/50">
+                        <div className="flex-grow min-h-[50vh] overflow-x-auto overflow-y-auto custom-scrollbar bg-slate-900/50 rounded-lg p-2 ring-1 ring-slate-700/50">
                             <table className="w-full min-w-[280px] text-left table-auto">
                                 <thead className="sticky top-0 bg-slate-900/80 backdrop-blur-sm">
                                     <tr>
@@ -582,7 +582,7 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
                                             title={`Play MIDI: ${score.songs?.title}`}
                                             onClick={() => handleGoToSongClick(score.song_id)}
                                         >
-                                            <div className="font-medium truncate max-w-[140px] sm:max-w-[240px]">{score.songs?.title || 'Unknown MIDI'}</div>
+                                            <div className="font-medium truncate max-w-[180px] sm:max-w-[420px]">{score.songs?.title || 'Unknown MIDI'}</div>
                                             <div className="text-[10px] text-slate-500 uppercase tracking-wider">{score.gameplay_style}</div>
                                             <div className="sm:hidden text-[10px] text-slate-500">{formatScoreDate(score.created_at)}</div>
                                         </td>
