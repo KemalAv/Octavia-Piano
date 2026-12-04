@@ -1,7 +1,7 @@
 import React, { useCallback, useRef, useEffect, useMemo, memo, useState } from 'react';
 import { PianoKeyDefinition, KeyPosition, ActiveMidiNoteInfo, LayoutDimensions, QwertyLayout } from '../types';
 import { PIANO_KEYS_CONFIG, QWERTY_MINI_KEYBOARD_MAPPING, MIRP_KEYBOARD_MAPPING, KEY_CODES_TO_DISPLAY } from '../constants';
-import { hexToRgba, lightenHex } from '../utils';
+import { hexToRgba, lightenHex, getPointerInElement } from '../utils';
 
 interface PianoKeyboardProps {
   keyPositions: KeyPosition[];
@@ -190,14 +190,11 @@ const PianoKeyboard: React.FC<PianoKeyboardProps> = memo(({
     const canvas = canvasRef.current;
     if (!canvas || !keyPositions.length) return null;
 
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
+    const pt = getPointerInElement(canvas, clientX, clientY);
+    if (!pt.width || !pt.height) return null;
 
-    const scaleX = width / rect.width;
-    const scaleY = totalHeight / rect.height;
-
-    const relativeX = (clientX - rect.left) * scaleX;
-    const relativeY = (clientY - rect.top) * scaleY;
+    const relativeX = (pt.x / pt.width) * width;
+    const relativeY = (pt.y / pt.height) * totalHeight;
 
     if (relativeY < 0 || relativeY > layoutConfig.whiteKeyHeight) return null;
 

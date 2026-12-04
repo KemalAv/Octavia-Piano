@@ -614,9 +614,16 @@ export function sampleHand(track: HandTrack, t: number): HandSample {
     const prepT = clamp(avail * 0.85, 0.05, 0.55);
     const leadT = clamp(avail * 0.18, 0.008, 0.05);
     const wNext = nxt ? smoothstep(tc - prepT, tc - leadT, t) : 0;
-    let lx = rest;
-    if (cur) lx += (cur.x - lx) * wPrev;
-    if (nxt) lx += (nxt.x - lx) * wNext;
+    // The fingertip keeps its shape relative to the palm: it blends toward where it will stand
+    // *relative to the palm*, not toward the key's absolute position. (Blending to the absolute
+    // position pulled a free finger several keys away from a palm that had not travelled yet, a
+    // stretched, detached finger when the next notes are far away and fast.)
+    const restAtTime = (tt: number) =>
+      sampleAt(track.x, track.t0, tt) +
+      track.dir * (track.natural[i] + (f === 1 ? 0.033 * PER_M * sampleAt(track.tuck, track.t0, tt) : 0));
+    const offPrev = cur ? cur.x - restAtTime(cur.leave) : 0;
+    const offNext = nxt ? nxt.x - restAtTime(nxt.contact) : 0;
+    let lx = rest + offPrev * wPrev * (1 - wNext) + offNext * wNext;
     let lift = 0;
     if (nxt) {
       lift = clamp(0.0035 + 0.015 * nxt.velocity, 0.004, 0.02) * PER_M * Math.min(1, avail / 0.3);

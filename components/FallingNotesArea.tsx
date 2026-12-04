@@ -1,3 +1,4 @@
+import type { ChordSpan } from '../chordDetection';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { MidiNotePlaybackItem, KeyPosition, ActiveMidiNoteInfo, NoteLabelType, QwertyLayout, FreePlayLiveNote, PedalEvent } from '../types';
@@ -36,6 +37,8 @@ interface FallingNotesAreaProps {
   lowDetailMode?: boolean;
   resolutionScale?: number;
   showDynamics?: boolean;
+  chordSpans?: ChordSpan[];
+  hideStats?: boolean;
   pedalEvents?: PedalEvent[];
 }
 
@@ -94,6 +97,8 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
   lowDetailMode = false,
   resolutionScale = 1.0,
   showDynamics = false,
+  chordSpans,
+  hideStats = false,
   pedalEvents,
 }) => {
   const [statsVisible, setStatsVisible] = useState(true);
@@ -126,6 +131,32 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
   const effectiveShowOnlyMajorNotes = isDrum ? true : showOnlyMajorNotes;
   const bpm = activeTempoBpm || 120;
   const eighthNoteMs = (60000 / bpm) / 2;
+  // The chord timeline as regions: consecutive beats with the same chord merge; minX = leftmost key struck in it.
+  const chordRuns = useMemo(() => {
+    const runs: Array<{ startMs: number; endMs: number; label: string; minX: number }> = [];
+    if (!chordSpans || chordSpans.length === 0 || instrumentMode === 'drum' || isRising) return runs;
+    for (const sp of chordSpans) {
+      if (!sp.label) continue;
+      const last = runs[runs.length - 1];
+      if (last && last.label === sp.label && Math.abs(last.endMs - sp.startMs) < 1) last.endMs = sp.endMs;
+      else runs.push({ startMs: sp.startMs, endMs: sp.endMs, label: sp.label, minX: Infinity });
+    }
+    for (const r of runs) {
+      let idx = findNoteStartIndex(notes, r.startMs - 30);
+      let firstOnset = Infinity;
+      for (; idx < notes.length && notes[idx].timeMs < r.endMs - 1; idx++) {
+        const n = notes[idx];
+        if (n.timeMs < r.startMs - 30) continue;
+        const kp = keyPositions.get(n.name);
+        if (!kp) continue;
+        if (kp.x < r.minX) r.minX = kp.x;
+        if (n.timeMs < firstOnset) firstOnset = n.timeMs;
+      }
+      // the frame starts at the first note of the chord, not at an empty beat before it
+      if (firstOnset !== Infinity && firstOnset > r.startMs) r.startMs = firstOnset;
+    }
+    return runs.filter((r) => r.minX !== Infinity);
+  }, [chordSpans, notes, keyPositions, instrumentMode, isRising]);
   const noteCap = effectiveShowOnlyMajorNotes
     ? (majorNoteVisualDurationMs ?? eighthNoteMs)
     : VISUAL_NOTE_CAP_MS;
@@ -464,6 +495,41 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
       ctx.restore();
     }
 
+    // 5c. Chord regions (piano, per-beat detection): each chord gets a frame like a lead-sheet bracket: a line
+    // across where it starts and ends, a vertical line at its leftmost note, and its name beside it.
+    if (chordRuns.length > 0 && instrumentMode !== 'drum' && !isRising && pixelsPerMillisecond > 0) {
+      const yOf = (t: number) => actualHeight - (t - currentTimeMs) * pixelsPerMillisecond - PLAY_LINE_THICKNESS_PX;
+      ctx.save();
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 1;
+      for (const r of chordRuns) {
+        const yStart = yOf(r.startMs), yEnd = yOf(r.endMs);
+        if (yStart < 0) break; // runs are in time order: everything further is above the screen
+        if (yEnd > actualHeight) continue;
+        const x = Math.round(r.minX) + 0.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+        ctx.beginPath();
+        const ys = Math.round(yStart) + 0.5, ye = Math.round(yEnd) + 0.5;
+        if (ys <= actualHeight) { ctx.moveTo(x, ys); ctx.lineTo(width, ys); }
+        if (ye >= 0) { ctx.moveTo(x, ye); ctx.lineTo(width, ye); }
+        ctx.moveTo(x, Math.min(ys, actualHeight)); ctx.lineTo(x, Math.max(ye, 0));
+        ctx.stroke();
+        // the name falls with its frame: pinned to the chord's start line
+        const ly = yStart - Math.min((yStart - yEnd) / 2, 70);
+        if (ly < 8 || ly > actualHeight - 4) continue;
+        const tw = ctx.measureText(r.label).width;
+        const fits = x - 6 - tw >= 2;
+        ctx.textAlign = fits ? 'right' : 'left';
+        ctx.shadowColor = 'rgba(0,0,0,0.85)';
+        ctx.shadowBlur = 4;
+        ctx.fillStyle = 'rgba(240,240,240,0.95)';
+        ctx.fillText(r.label, fits ? x - 6 : x + 5, ly);
+        ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+      }
+      ctx.restore();
+    }
+
     // 6. Play Line
     const playLineHeight = PLAY_LINE_THICKNESS_PX;
     const playLineY = (actualHeight - playLineHeight) | 0;
@@ -508,6 +574,7 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
     VIEWABLE_DURATION_MS,
     pedalEvents,
     showDynamics,
+    chordRuns,
     instrumentMode
   ]);
 
@@ -606,7 +673,7 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
         style={{ width: `${width}px`, height: `${actualHeight}px` }}
       />
 
-      <div
+      {!hideStats && <div
         className="absolute bottom-2 left-2 text-white px-2 py-1.5 rounded-lg text-sm font-mono tabular-nums shadow-xl border border-white/10 flex flex-col gap-1 transition-all duration-300"
         style={{ 
           background: 'rgba(15, 23, 42, 0.85)', 
@@ -643,7 +710,7 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
             </div>
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 });

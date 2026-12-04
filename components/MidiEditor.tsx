@@ -42,7 +42,26 @@ const TUPLET_OPTIONS: { count: number; occupied: number; label: string }[] = [
 ];
 const tupletOption = (count: number) => TUPLET_OPTIONS.find(t => t.count === count) ?? TUPLET_OPTIONS[0];
 
-const KEY_SIGNATURES = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Cb', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'];
+const KEY_SIGNATURES = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Cb', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm', 'Ebm', 'Abm'];
+
+/**
+ * A MIDI key signature is a number of sharps / flats (+ a major/minor flag). A minor key has the same
+ * signature as its relative major (A minor = C major = no accidentals), so that is the name the MIDI
+ * writer needs: "A" with "minor" would be written as A major (3 sharps).
+ */
+const RELATIVE_MAJOR_OF_MINOR: Record<string, string> = {
+    A: 'C', E: 'G', B: 'D', 'F#': 'A', 'C#': 'E', 'G#': 'B', 'D#': 'F#', 'A#': 'C#',
+    D: 'F', G: 'Bb', C: 'Eb', F: 'Ab', Bb: 'Db', Eb: 'Gb', Ab: 'Cb',
+};
+/** Key names as @tonejs/midi writes them (major names, in order of sharps/flats), with the scale. */
+function midiKeyOf(keySignature: string): { key: string; scale: 'major' | 'minor' } {
+    const k = keySignature.trim();
+    if (/m$/.test(k)) {
+        const tonic = k.slice(0, -1);
+        return { key: RELATIVE_MAJOR_OF_MINOR[tonic] ?? 'C', scale: 'minor' };
+    }
+    return { key: k, scale: 'major' };
+}
 const TIME_SIGNATURES = ['4/4', '3/4', '2/4', '2/2', '6/8', '9/8', '12/8'];
 
 interface EditorNote {
@@ -1757,9 +1776,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         editorState.signatureEvents.forEach(e => {
             if (e.timeSignature) midi.header.timeSignatures.push({ ticks: e.ticks, timeSignature: e.timeSignature as [number, number] });
             if (e.keySignature) {
-                const isMinor = e.keySignature.endsWith('m');
-                const key = isMinor ? e.keySignature.slice(0, -1) : e.keySignature;
-                const scale = isMinor ? 'minor' : 'major';
+                const { key, scale } = midiKeyOf(e.keySignature);
                 midi.header.keySignatures.push({ ticks: e.ticks, key, scale });
             }
         });
