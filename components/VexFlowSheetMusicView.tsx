@@ -1,3 +1,4 @@
+import type { ChordSpan } from '../chordDetection';
 import React, {
   useEffect,
   useRef,
@@ -185,6 +186,7 @@ interface Props {
   resolutionScale?: number;
   noteLabelType?: NoteLabelType;
   showDynamics?: boolean;
+  chordSpans?: ChordSpan[];
   showOnlyMajorNotes?: boolean;
   pedalEvents?: PedalEvent[];
 }
@@ -262,6 +264,10 @@ interface PedalMark { key: string; x1: number; x2: number; y: number; closed: bo
 interface HairpinMark { key: string; x1: number; x2: number; y: number; type: 'cresc' | 'dim' }
 const EMPTY_HAIRPINS: HairpinMark[] = [];
 
+const EMPTY_CHORD_SPANS: ChordSpan[] = [];
+interface ChordMark { key: string; x: number; y: number; label: string }
+const EMPTY_CHORD_MARKS: ChordMark[] = [];
+
 interface SheetMusicSystemRowProps {
   system: SystemLayout;
   sysIdx: number;
@@ -270,6 +276,7 @@ interface SheetMusicSystemRowProps {
   showDynamics?: boolean;
   pedals: PedalMark[];
   hairpins: HairpinMark[];
+  chords: ChordMark[];
   octaves: any[];
   tempos: any[];
   dynamics: any[];
@@ -288,6 +295,7 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
   showDynamics,
   pedals,
   hairpins,
+  chords,
   octaves,
   tempos,
   dynamics,
@@ -380,6 +388,21 @@ const SheetMusicSystemRow: React.FC<SheetMusicSystemRowProps> = memo(({
             fill={notationColor}
           >
             ♩ = {tItem.bpm}
+          </text>
+        ))}
+
+        {/* Chord symbols above the staff */}
+        {chords.map(c => (
+          <text
+            key={c.key}
+            x={c.x}
+            y={c.y}
+            fontFamily="'Helvetica Neue', Arial, sans-serif"
+            fontSize="16"
+            fontWeight="700"
+            fill={notationColor}
+          >
+            {c.label}
           </text>
         ))}
 
@@ -523,6 +546,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
   resolutionScale = 1.0,
   noteLabelType = 'none',
   showDynamics = false,
+  chordSpans = EMPTY_CHORD_SPANS,
   showOnlyMajorNotes = false,
   pedalEvents = EMPTY_PEDAL_EVENTS,
   notationColor: foregroundColor,
@@ -1711,9 +1735,13 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
                 if (sn.isRest()) return;
                 const info = infoMap.get(sn.getAttribute('id'));
                 if (!info) return;
+                // rests carry no fingering or note name, however they were built
+                if (info.midiValue < 0 || String(info.vexNote.duration).endsWith('r') || (sn.getDuration && String(sn.getDuration()).includes('r')) || (info.vexNote.keys || []).some((k: string) => /^r/i.test(k))) return;
                 const labels: (string | null)[] = showNames
                   ? (info.vexNote.keys || []).map((k, idx) => getNoteNameForDisplay(k, idx, info, activeMeasureKey))
                   : (info.fingering || []).map(f => (f && f > 0 ? String(f) : null));
+                // the second half of a tied note is the same note: no second number / name
+                if (info.isTieEnd) labels.forEach((_, i) => { if (info.isTieEnd![i]) labels[i] = null; });
                 if (labels.length === 0 || labels.every(l => !l)) return;
                 const ys = sn.getYs();
                 if (!ys || ys.length === 0) return;
@@ -2240,6 +2268,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
     const dynamicsBySystem = new Map<number, Array<{ key: string; textX: number; textY: number; mark: string }>>();
     const pedalsBySystem = new Map<number, PedalMark[]>();
     const hairpinsBySystem = new Map<number, HairpinMark[]>();
+    const chordsBySystem = new Map<number, ChordMark[]>();
     const octavesBySystem = new Map<number, Array<{
       key: string;
       type: '8va' | '15ma' | '8vb' | '15mb';
@@ -2340,6 +2369,45 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           });
       }
       dynamicsBySystem.set(sysIdx, dItems);
+
+      // Chord symbols (only where the chord changes), above the treble staff
+      const cItems: ChordMark[] = [];
+      if (!isDrum && chordSpans.length > 0) {
+        let lastLabel: string | null = null;
+        let lastX = -1e9;
+        // the chord already sounding when the system starts counts as "previous" so it is repeated at the system's first beat
+        for (const sp of chordSpans) {
+          if (!sp.label || sp.startMs < systemStartTime || sp.startMs >= systemEndTime) continue;
+          if (sp.label === lastLabel) continue;
+          const mLayout = system.measures.find(m => sp.startMs >= m.measure.startTimeMs && sp.startMs < m.measure.endTimeMs);
+          if (!mLayout) continue;
+          let x: number | null = null;
+          for (const [, p] of notePositions) {
+            if (p.systemIndex === sysIdx && Math.abs(p.timeMs - sp.startMs) < 25) { x = p.x - 4; break; }
+          }
+          if (x === null) {
+            const mStartX = mLayout.x + (mLayout.isFirstInSystem ? mLayout.noteStartX : 0);
+            const mWidth = mLayout.width - (mLayout.isFirstInSystem ? mLayout.noteStartX : 0);
+            const dur = Math.max(1, mLayout.measure.endTimeMs - mLayout.measure.startTimeMs);
+            x = mStartX + Math.max(0, Math.min(1, (sp.startMs - mLayout.measure.startTimeMs) / dur)) * Math.max(10, mWidth - 16);
+          }
+          x = Math.max(mLayout.x + 4, x);
+          if (x < lastX + 26 + sp.label.length * 7) continue; // no room: skip, a later change will show
+          // just above the treble staff's top line (at TOP_STAVE_Y + 40), like a lead sheet; lifted over
+          // any higher note (and its fingering / note name) under the symbol, but under the measure number
+          let y = TOP_STAVE_Y + 30;
+          const labelRoom = noteLabelType === 'fingering' || noteLabelType === 'noteName' ? 26 : 14;
+          for (const [, p] of notePositions) {
+            if (p.systemIndex !== sysIdx || p.x < x - 6 || p.x > x + 26 + sp.label.length * 8) continue;
+            if (p.y < TOP_STAVE_Y + VERTICAL_STAFF_SPACING / 2) y = Math.min(y, p.y - labelRoom);
+          }
+          y = Math.max(TOP_STAVE_Y + 10, y);
+          cItems.push({ key: `chord-${sysIdx}-${sp.startMs}`, x, y, label: sp.label });
+          lastLabel = sp.label;
+          lastX = x;
+        }
+      }
+      chordsBySystem.set(sysIdx, cItems);
 
       // Sustain pedal (piano only, shown together with the dynamics): a bracket from pedal-down to pedal-up.
       const pItems: PedalMark[] = [];
@@ -2495,8 +2563,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
       octavesBySystem.set(sysIdx, octItems);
     });
 
-    return { tempoBySystem, dynamicsBySystem, octavesBySystem, pedalsBySystem, hairpinsBySystem };
-  }, [systems, effectiveTempoEvents, dynamicEvents, hairpinEvents, notePositions, showDynamics, instrumentMode, pedalSegments, noteLabelType]);
+    return { tempoBySystem, dynamicsBySystem, octavesBySystem, pedalsBySystem, hairpinsBySystem, chordsBySystem };
+  }, [systems, effectiveTempoEvents, dynamicEvents, hairpinEvents, notePositions, showDynamics, chordSpans, instrumentMode, pedalSegments, noteLabelType]);
 
   // Precompute measure anchors for smooth O(1) playhead interpolation without runtime note filtering
   const measureAnchorsByMeasure = useMemo(() => {
@@ -2762,6 +2830,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
             const dynamics = systemOverlayData.dynamicsBySystem.get(sysIdx) || EMPTY_OVERLAY_ITEMS;
             const pedals = systemOverlayData.pedalsBySystem.get(sysIdx) || EMPTY_PEDAL_MARKS;
             const hairpins = systemOverlayData.hairpinsBySystem.get(sysIdx) || EMPTY_HAIRPINS;
+            const chords = systemOverlayData.chordsBySystem.get(sysIdx) || EMPTY_CHORD_MARKS;
             const highlights = activeHighlightsBySystem.get(sysIdx) || EMPTY_HIGHLIGHTS_ARRAY;
 
             return (
@@ -2777,6 +2846,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
                 dynamics={dynamics}
                 pedals={pedals}
                 hairpins={hairpins}
+                chords={chords}
                 playhead={playhead}
                 activeHighlights={highlights}
                 onMeasureClick={handleMeasureClick}

@@ -277,6 +277,47 @@ export const getActiveTempoBpmAtOriginalTime = (
   return activeBpm;
 };
 
+/** Tempo as sorted constant-tempo segments [{ startMs, msPerQuarter }] in original time. */
+export const buildTempoSegments = (
+  tempoEvents: TempoEvent[],
+  initialTempoBpm: number
+): { startMs: number; msPerQuarter: number }[] => {
+  const evs = [...tempoEvents]
+    .filter(e => e.bpm > 0 && isFinite(e.bpm))
+    .sort((a, b) => a.timeMs - b.timeMs);
+  const segs: { startMs: number; msPerQuarter: number }[] = [
+    { startMs: -Infinity, msPerQuarter: 60000 / (initialTempoBpm > 0 ? initialTempoBpm : 120) },
+  ];
+  for (const e of evs) {
+    if (e.timeMs <= 0 && segs.length === 1) segs[0] = { startMs: -Infinity, msPerQuarter: 60000 / e.bpm };
+    else segs.push({ startMs: e.timeMs, msPerQuarter: 60000 / e.bpm });
+  }
+  return segs;
+};
+
+/** The original time reached `quarters` quarter notes after `startMs`, through any tempo changes. */
+export const advanceByQuarters = (
+  startMs: number,
+  quarters: number,
+  segs: { startMs: number; msPerQuarter: number }[]
+): number => {
+  // find the segment active at startMs
+  let i = 0;
+  while (i + 1 < segs.length && segs[i + 1].startMs <= startMs) i++;
+  let t = startMs;
+  let remaining = quarters;
+  while (remaining > 1e-9) {
+    const mpq = segs[i].msPerQuarter;
+    const segEnd = i + 1 < segs.length ? segs[i + 1].startMs : Infinity;
+    const quartersInSeg = (segEnd - t) / mpq;
+    if (quartersInSeg >= remaining) return t + remaining * mpq;
+    remaining -= quartersInSeg;
+    t = segEnd;
+    i++;
+  }
+  return t;
+};
+
 /**
  * Calculates all beat times (and their strong/weak status) within a given scaled musical time window.
  * This function handles tempo and time signature changes within the window.
@@ -302,6 +343,7 @@ export const getBeatTimesInWindow = (
   scaledBarLinesMs: number[] // Already scaled bar lines
 ): BeatInfo[] => {
   const beatTimes: BeatInfo[] = [];
+  const tempoSegments = buildTempoSegments(originalTempoEvents, originalInitialTempoBpm);
 
   // Filter relevant bar lines within the scheduling window or just before/after
   // to ensure we capture beats around the edge and detect upcoming measure starts.
@@ -369,26 +411,30 @@ export const getBeatTimesInWindow = (
 
     if (msPerBeatOriginal <= 0) continue; // Avoid infinite loop
 
-    // NEW LOGIC: Continuously generate beats until the next bar line to handle irregular measures.
+    // Beats are laid out in musical time: each beat is a fixed number of quarter notes
+    // (4 / denominator) long, and its length in milliseconds comes from integrating the tempo
+    // over it. A tempo change in the middle of a beat therefore shifts the next beat exactly
+    // as the music does, and the click never lands between two beats or right before a bar line.
+    const beatQuarters = 4 / activeTimeSignature.denominator;
+    const nextBarOriginal = nextBarStartScaledTime * playbackTempoMultiplier;
     let currentOriginalTime = barStartOriginalTime;
     let beatCount = 0;
-    while (true) {
-        // Fetch the tempo at the current beat's time to handle tempo changes within a measure
-        const activeTempoBpmAtBeat = getActiveTempoBpmAtOriginalTime(
-          currentOriginalTime,
-          originalTempoEvents,
-          originalInitialTempoBpm
-        );
-        const msPerQuarterNoteOriginal = 60000 / activeTempoBpmAtBeat;
-        const msPerBeatOriginal = msPerQuarterNoteOriginal * (4 / activeTimeSignature.denominator);
-
+    let guard = 0;
+    while (guard++ < 512) {
         const beatScaledTime = currentOriginalTime / playbackTempoMultiplier;
+        const nextOriginalTime = advanceByQuarters(currentOriginalTime, beatQuarters, tempoSegments);
+        const beatLenOriginal = nextOriginalTime - currentOriginalTime;
 
-        // Stop if we've passed the next measure or are well beyond the scheduling window
-        if (beatScaledTime >= nextBarStartScaledTime || beatScaledTime >= windowEndScaledTimeMs + 50) {
+        // Stop at the next measure, or beyond the scheduling window
+        if (beatScaledTime >= nextBarStartScaledTime - 1 || beatScaledTime >= windowEndScaledTimeMs + 50) {
             break;
         }
-        
+        // A beat that would start in the last sliver (< 35%) of a beat before the bar line is
+        // not a beat of this measure: the bar line's own strong beat comes right after it.
+        if (beatCount > 0 && nextBarOriginal - currentOriginalTime < beatLenOriginal * 0.35) {
+            break;
+        }
+
         // Add beat if it falls within the scheduling window (with tolerance)
         if (beatScaledTime >= windowStartScaledTimeMs - 50) {
             beatTimes.push({
@@ -399,8 +445,9 @@ export const getBeatTimesInWindow = (
                 timeSignature: activeTimeSignature,
             });
         }
-        
-        currentOriginalTime += msPerBeatOriginal;
+
+        if (!(nextOriginalTime > currentOriginalTime)) break;
+        currentOriginalTime = nextOriginalTime;
         beatCount++;
     }
   }
@@ -855,4 +902,54 @@ export function findNoteStartIndex<T extends { timeMs: number; durationMs?: numb
     }
   }
   return result;
+}
+
+
+/**
+ * Pointer position inside `el` in the element's own layout pixels, also when it sits inside a
+ * perspective-tilted play area (an ancestor marked `data-tilt-root`). A plain
+ * getBoundingClientRect() would be the bounding box of the tilted shape and give wrong positions.
+ * Returns the position plus the element's layout width/height (for scaling to canvas pixels).
+ */
+export function getPointerInElement(
+  el: HTMLElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number; width: number; height: number } {
+  const root = el.closest('[data-tilt-root]') as HTMLElement | null;
+  if (root) {
+    try {
+      const m = new DOMMatrixReadOnly(getComputedStyle(root).transform);
+      const W = root.offsetWidth, H = root.offsetHeight;
+      const rr = root.getBoundingClientRect();
+      if (W > 0 && H > 0 && rr.width > 0) {
+        // the bottom edge of the root (the transform origin line) keeps its position and width
+        const s = rr.width / W;
+        const dx = (clientX - (rr.left + rr.width / 2)) / s;
+        const dy = (clientY - rr.bottom) / s;
+        // screen = homography(u, v), u = x - W/2, v = y - H
+        const a = m.m11, b = m.m21, c = m.m41, d = m.m12, e = m.m22, f = m.m42, g = m.m14, h = m.m24, i = m.m44;
+        // solve [a b c; d e f; g h i] * [u v 1]^T ~ [dx dy 1]^T  =>  (a-dx*g)u + (b-dx*h)v = dx*i - c ; (d-dy*g)u + (e-dy*h)v = dy*i - f
+        const A1 = a - dx * g, B1 = b - dx * h, C1 = dx * i - c;
+        const A2 = d - dy * g, B2 = e - dy * h, C2 = dy * i - f;
+        const det = A1 * B2 - A2 * B1;
+        if (Math.abs(det) > 1e-9) {
+          const u = (C1 * B2 - C2 * B1) / det;
+          const v = (A1 * C2 - A2 * C1) / det;
+          const rx = u + W / 2, ry = v + H;
+          let left = 0, top = 0;
+          let node: HTMLElement | null = el;
+          while (node && node !== root) {
+            left += node.offsetLeft; top += node.offsetTop;
+            node = node.offsetParent as HTMLElement | null;
+          }
+          if (node === root) {
+            return { x: rx - left, y: ry - top, width: el.offsetWidth, height: el.offsetHeight };
+          }
+        }
+      }
+    } catch { /* fall through to the flat computation */ }
+  }
+  const r = el.getBoundingClientRect();
+  return { x: clientX - r.left, y: clientY - r.top, width: r.width, height: r.height };
 }

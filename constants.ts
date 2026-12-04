@@ -530,6 +530,8 @@ export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   hitNoteColor: '#f59e0b', // Amber-500
   backgroundUrl: '/wallpaper.jpg',
   backgroundOpacity: 0.1,
+  fallingNotesTiltEnabled: false,
+  fallingNotesTilt: 30,
   pianoTilesOpacity: 50, // Default 50%
 };
 // --- End Default Settings Constants ---

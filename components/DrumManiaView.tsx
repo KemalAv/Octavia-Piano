@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActiveMidiNoteInfo, MidiNotePlaybackItem, DrumPadConfig, ThemeSettings, FreePlayLiveNote } from '../types';
 import { DRUM_KEYBOARD_MAP, DRUM_PADS } from '../constants';
-import { getDynamicFromVelocity, getVelocityOutlineColor } from '../utils';
+import { getDynamicFromVelocity, getVelocityOutlineColor, getPointerInElement } from '../utils';
 import { computeClosedHatRanges, ClosedHatRange } from '../closedHiHat';
 
 
@@ -44,6 +44,8 @@ interface DrumManiaViewProps {
     hasBottomDrumKit?: boolean;
     /** the drum typer is laid over this view as the controller: its own pads are not drawn */
     hidePads?: boolean;
+    /** perspective tilt of the whole view (notes and pads) in degrees; 0 = flat. The drum pads overlay is separate and stays flat. */
+    tiltDeg?: number;
 }
 
 // Binary search helper to find starting note index in O(log N) time
@@ -94,6 +96,7 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
     showDynamics = false,
     hasBottomDrumKit = false,
     hidePads = false,
+    tiltDeg = 0,
 }) => {
     const MIDI_TO_PAD_MAP = new Map<number, DrumPadConfig>();
     DRUM_PADS.forEach(pad => {
@@ -179,6 +182,11 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
         });
     };
 
+    // The tilted plane squashes things vertically (by cos of the angle): the scene is drawn that much
+    // taller (about the bottom edge) so pads and notes look round again after the tilt.
+    const vComp = 1; // (the plane is stretched back with scaleY instead, see the root element)
+    const unCompY = (y: number) => dimensions.height - (dimensions.height - y) / vComp;
+
     const getPadFromCoordinates = (x: number, y: number): string | null => {
         const padCount = MANIA_PAD_ORDER.length;
         if (padCount === 0 || dimensions.width <= 0) return null;
@@ -206,9 +214,9 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        const rect = canvas.getBoundingClientRect();
-        const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
-        const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
+        const pt = getPointerInElement(canvas, e.clientX, e.clientY);
+        const x = (pt.x / pt.width) * dimensions.width;
+        const y = unCompY((pt.y / pt.height) * dimensions.height);
 
         const padId = getPadFromCoordinates(x, y);
 
@@ -244,9 +252,9 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
         if (!isPaused && onPadDown && onPadUp) {
             const canvas = canvasRef.current;
             if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
-            const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
+            const pt = getPointerInElement(canvas, e.clientX, e.clientY);
+            const x = (pt.x / pt.width) * dimensions.width;
+            const y = unCompY((pt.y / pt.height) * dimensions.height);
 
             const padId = getPadFromCoordinates(x, y);
             const currentActivePadId = activePointersRef.current.get(e.pointerId);
@@ -334,6 +342,11 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
         canvas.width = dimensions.width * dpr;
         canvas.height = dimensions.height * dpr;
         ctx.scale(dpr, dpr);
+        if (vComp !== 1) {
+            ctx.translate(0, dimensions.height);
+            ctx.scale(1, vComp);
+            ctx.translate(0, -dimensions.height);
+        }
 
         const drawIcon = (padId: string, cx: number, cy: number, r: number) => {
             ctx.save();
@@ -444,7 +457,10 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
         let animationFrameId: number;
 
         const render = () => {
-            ctx.clearRect(0, 0, dimensions.width, dimensions.height);
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.restore();
 
             const currentMs = currentTimeMsRef.current;
             const currentPlaybackData = playbackDataRef.current;
@@ -454,6 +470,28 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
             const pads = getPadLayout();
             // Hitbox and horizontal strike line placed at the bottom edge of the inner concentric circle (pad.cy + pad.r * 0.7)
             const hitLineY = pads.length > 0 ? (pads[0].cy + pads[0].r * 0.7) : (dimensions.height - 97);
+
+            // Perspective for the falling part only (pads and strike line stay flat): lanes narrow towards
+            // the top like a tilted plane. d = distance above the strike line.
+            const tiltRad = 0; // the perspective is applied to the whole view with CSS (see the root element below)
+            const tiltOn = tiltRad > 0.01;
+            const persp = (() => {
+                const P = hitLineY * 3;
+                const sinT = Math.sin(tiltRad), cosT = Math.cos(tiltRad);
+                // the same plane as the piano view: a tilted plane stretched so the far end still reaches the top
+                const sy = Math.min(1.5, 3 / (3 * cosT - sinT));
+                const raw = (d: number) => (d * sy * cosT) / (1 + (d * sy * sinT) / P);
+                const k = tiltOn ? hitLineY / raw(hitLineY) : 1; // the far end still reaches the top of the view
+                const mx = dimensions.width / 2;
+                return (x: number, y: number) => {
+                    const d = hitLineY - y;
+                    if (!tiltOn || d <= 0) return { x, y, s: 1, v: 1 };
+                    const sc = 1 / (1 + (d * sy * sinT) / P);
+                    // local vertical scale (how much a step along the plane is squashed): derivative of raw()
+                    const v = Math.max(0.15, k * sy * cosT * sc * sc);
+                    return { x: mx + (x - mx) * sc, y: hitLineY - k * raw(d), s: sc, v };
+                };
+            })();
 
             // Draw horizontal strike/hitbox guide line across all lanes
             ctx.save();
@@ -476,32 +514,21 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
             ctx.stroke();
             ctx.restore();
 
-            // Draw lane backgrounds (full width per lane so there are no empty gaps between lanes)
-            if (showPianoTilesBackground) {
-                const alphaMultiplier = (pianoTilesOpacity ?? 50) / 100;
+            // Vertical divider lines between the pads (no lane tint: the piano-tile backgrounds are not used in drum mode)
+            {
                 const laneW = dimensions.width / pads.length;
-                pads.forEach((pad, index) => {
-                    const isAlt = index % 2 === 1;
-                    // Subtle translucent tint matching rhythm game style (4% - 16%), preserving full background visibility!
-                    const laneAlpha = (isAlt ? 0.16 : 0.08) * alphaMultiplier;
-                    ctx.fillStyle = `rgba(0, 0, 0, ${laneAlpha})`;
-                    ctx.fillRect(index * laneW, 0, laneW, dimensions.height);
-
-                    // Crisp vertical lane divider line
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-                    ctx.lineWidth = 1;
-                    ctx.beginPath();
-                    ctx.moveTo(index * laneW, 0);
-                    ctx.lineTo(index * laneW, dimensions.height);
-                    ctx.stroke();
-                });
-                // Rightmost border
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
                 ctx.lineWidth = 1;
+                const topY = -dimensions.height * Math.max(1, vComp); // reaches past the top even when the scene is drawn taller
                 ctx.beginPath();
-                ctx.moveTo(dimensions.width, 0);
-                ctx.lineTo(dimensions.width, dimensions.height);
+                for (let index = 0; index <= pads.length; index++) {
+                    const lx = Math.round(index * laneW) + 0.5;
+                    ctx.moveTo(lx, topY);
+                    ctx.lineTo(lx, dimensions.height);
+                }
                 ctx.stroke();
+                ctx.restore();
             }
 
             // Draw bar lines
@@ -517,8 +544,9 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
                 const y = hitLineY - (barTime - currentMs) * pixelsPerMillisecond;
                 if (y >= 0 && y <= dimensions.height) {
                     ctx.beginPath();
-                    ctx.moveTo(0, y);
-                    ctx.lineTo(dimensions.width, y);
+                    const bl = persp(0, y), br = persp(dimensions.width, y);
+                    ctx.moveTo(bl.x, bl.y);
+                    ctx.lineTo(br.x, br.y);
                     ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)'; // Fainter bar lines
                     ctx.lineWidth = 1;
                     ctx.stroke();
@@ -640,6 +668,34 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
                             if (yEnd > dimensions.height + 50) continue;
                             if (yHead < -50 && yEnd < -50) continue;
                         }
+                        if (tiltOn) {
+                            const edgeHead = yHead + r, edgeEnd = yEnd - r; // far end of the body, in flat coordinates
+                            if (edgeHead < -200 && edgeEnd < -200) continue;
+                            const pb = persp(footPad.cx, edgeHead), pt = persp(footPad.cx, Math.max(edgeEnd, -200));
+                            const rb = r * pb.s, rt = r * pt.s;
+                            ctx.save();
+                            ctx.beginPath();
+                            ctx.moveTo(pb.x - rb, pb.y - rb);
+                            ctx.lineTo(pt.x - rt, pt.y + rt);
+                            ctx.arc(pt.x, pt.y + rt, rt, Math.PI, Math.PI * 2);
+                            ctx.lineTo(pb.x + rb, pb.y - rb);
+                            ctx.arc(pb.x, pb.y - rb, rb, 0, Math.PI);
+                            ctx.closePath();
+                            ctx.fillStyle = 'rgba(168,0,168,0.55)';
+                            ctx.fill();
+                            ctx.strokeStyle = 'rgb(255,0,255)';
+                            ctx.lineWidth = 3;
+                            ctx.stroke();
+                            ctx.restore();
+                            ctx.beginPath();
+                            ctx.arc(pb.x, pb.y - rb, rb, 0, Math.PI * 2);
+                            ctx.fillStyle = 'rgba(34,211,238,1)';
+                            ctx.fill();
+                            ctx.strokeStyle = 'rgb(255,0,255)';
+                            ctx.lineWidth = 3;
+                            ctx.stroke();
+                            continue;
+                        }
                         // The head is at the bottom (it is hit first); the body reaches up to the end of the slider.
                         const top = Math.min(yEnd, yHead) - r;
                         const bodyBottom = yHead + r;
@@ -675,6 +731,20 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
                 // The note's leading (bottom) edge reaches the hitbox line exactly when the note is hit
                 const y = hitLineY - (timeUntilHit * pixelsPerMillisecond) - noteRadius;
 
+                if (tiltOn) {
+                    const pn = persp(pad.cx, y + noteRadius); // its leading edge, then drawn at the scale of that depth
+                    const rn = noteRadius * pn.s;
+                    const ry = rn * Math.max(0.4, Math.cos(tiltRad)); // a disc lying on the tilted plane is squashed
+                    if (pn.y - ry < -50) return;
+                    ctx.beginPath();
+                    ctx.ellipse(pn.x, pn.y - ry, rn, ry, 0, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(34,211,238,1)`;
+                    ctx.fill();
+                    ctx.strokeStyle = showDynamics ? getVelocityOutlineColor(note.velocity) : 'rgba(255,255,255,1)';
+                    ctx.lineWidth = showDynamics ? 2.5 : 2;
+                    ctx.stroke();
+                    return;
+                }
                 if (y >= -50 && y <= dimensions.height + 50) {
                     ctx.beginPath();
                     ctx.arc(pad.cx, y, noteRadius, 0, Math.PI * 2);
@@ -691,10 +761,23 @@ export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({
 
         render();
         return () => cancelAnimationFrame(animationFrameId);
-    }, [dimensions, drumInputMode, themeSettings, pixelsPerMillisecond, waitMode, resolutionScale, showPianoTilesBackground, pianoTilesOpacity, hasBottomDrumKit, hidePads, showDynamics, zoomScale]);
+    }, [dimensions, drumInputMode, themeSettings, pixelsPerMillisecond, waitMode, resolutionScale, showPianoTilesBackground, pianoTilesOpacity, hasBottomDrumKit, hidePads, showDynamics, zoomScale, tiltDeg]);
 
+    const cssTilt = tiltDeg > 0.5;
     return (
-        <div className={`w-full h-full relative overflow-hidden touch-none ${isPaused ? 'cursor-ns-resize' : ''}`}>
+        <div
+            className={`w-full h-full relative overflow-hidden touch-none ${isPaused ? 'cursor-ns-resize' : ''}`}
+            {...(cssTilt ? { 'data-tilt-root': '1' } : null)}
+            style={cssTilt ? (() => {
+                // a plane tilted about its bottom edge and stretched so its far end lands on the top of the view
+                const r = (tiltDeg * Math.PI) / 180;
+                const sy = Math.min(2.2, 3 / (3 * Math.cos(r) - Math.sin(r)));
+                return {
+                    transform: `perspective(${Math.round(Math.max(dimensions.height, 300) * 3)}px) rotateX(${tiltDeg}deg) scaleY(${sy.toFixed(3)})`,
+                    transformOrigin: '50% 100%',
+                };
+            })() : undefined}
+        >
             <canvas
                 ref={canvasRef}
                 onPointerDown={handlePointerDown}

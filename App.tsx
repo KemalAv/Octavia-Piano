@@ -111,6 +111,7 @@ import { requestAppFullscreen, exitAppFullscreen, isAppFullscreen } from "./full
 import { InstallAppPrompt } from "./components/InstallAppPrompt";
 import {
   getActiveKeySignature,
+  formatKeySignatureForDisplay,
   getActiveTimeSignature,
   SignatureEvent,
   getActiveTempoBpmAtOriginalTime,
@@ -137,6 +138,7 @@ import {
 import { getVexFlowRenderData } from "./vexflow-helper";
 import Leaderboard from "./components/Leaderboard";
 import ChordDisplay from "./components/ChordDisplay";
+import { buildChordTimeline, type ChordSpan } from "./chordDetection";
 import { Midi } from "@tonejs/midi";
 import GameOverModal from "./components/GameOverModal";
 import LoopCountdownOverlay, {
@@ -2034,6 +2036,7 @@ const AppContent: React.FC = () => {
   // With the drum pads shown they are an overlay: the typer on top is the only controller, the game view underneath takes no pad touches
   const noopPad = useCallback(() => {}, []);
   const [showDynamics, setShowDynamics] = useState<boolean>(false);
+  const [showChords, setShowChords] = useState<boolean>(true);
   const [resolutionScale, setResolutionScale] = useState<number>(1.0);
   const [zoomDirection, setZoomDirection] = useState<"normal" | "reverse">(
     DEFAULT_ZOOM_DIRECTION,
@@ -2126,6 +2129,7 @@ const AppContent: React.FC = () => {
           setShowDrumPads(!s.hideDrumPads);
         }
         if (s.showDynamics !== undefined) setShowDynamics(!!s.showDynamics);
+        if (s.showChords !== undefined) setShowChords(!!s.showChords);
         if (s.resolutionScale !== undefined) {
           setResolutionScale(s.resolutionScale);
         } else if (s.lowResolutionMode !== undefined) {
@@ -2181,6 +2185,7 @@ const AppContent: React.FC = () => {
       showDrumPads,
       drumPadsOverlayOpacity,
       showDynamics,
+      showChords,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }, [
@@ -2224,6 +2229,7 @@ const AppContent: React.FC = () => {
     showDrumPads,
     drumPadsOverlayOpacity,
     showDynamics,
+    showChords,
   ]);
 
   const instrumentModeRef = useRef(instrumentMode);
@@ -5705,6 +5711,13 @@ const AppContent: React.FC = () => {
   const greatWindow = baseGreatWindow;
   const goodWindow = baseGoodWindow;
   // Windows shown in the meters: the base windows scaled by the note speed at the playhead.
+  const chordSpans = useMemo(() => {
+    if (instrumentMode !== "piano" || !showChords || isFreePlayMode || playbackNotes.length === 0) return [] as ChordSpan[];
+    let endMs = 0;
+    for (const n of playbackNotes) endMs = Math.max(endMs, n.timeMs + n.durationMs);
+    const beats = getBeatTimesInWindow(0, endMs + 1000, 1, currentTempoBpm || DEFAULT_MUSICXML_TEMPO_BPM, tempoEvents, initialTimeSignature, signatureEvents, barLines);
+    return buildChordTimeline(playbackNotes, beats.map((b) => b.timeMs));
+  }, [instrumentMode, showChords, isFreePlayMode, playbackNotes, currentTempoBpm, tempoEvents, initialTimeSignature, signatureEvents, barLines]);
   const displayScale = speedScaleAt(notesForGame, musicalCurrentTimeMs, playbackTempoMultiplier);
   const displayPerfectWindow = basePerfectWindow * displayScale;
   const displayGreatWindow = baseGreatWindow * displayScale;
@@ -8239,6 +8252,31 @@ const AppContent: React.FC = () => {
 
   const zoomScale = uiZoom / 100;
   const inverseZoomScale = 100 / zoomScale;
+  // Perspective view: the falling area and the keys below it are one plane, tilted about its bottom
+  // edge and stretched vertically so that its far end lands exactly on the top of the view.
+  const tiltDeg = Math.min(themeSettings.fallingNotesTilt ?? 30, 60);
+  const tiltEnabled = (themeSettings.fallingNotesTiltEnabled ?? false) && tiltDeg > 0;
+  const tiltActive = tiltEnabled && instrumentMode !== "drum" && viewMode === "falling";
+  const drumTiltDeg = tiltEnabled && instrumentMode === "drum" && viewMode === "drum_mania" ? tiltDeg : 0;
+  const fallingAreaHeight = contentAreaHeight;
+  const tiltRootProps: { "data-tilt-root"?: string; style: React.CSSProperties } = {
+    style: {
+      width: `${baseCalculatedPianoWidth}px`,
+      height: "100%",
+      ...(tiltActive
+        ? {
+            transform: (() => {
+              const r = (tiltDeg * Math.PI) / 180;
+              const viewH = Math.max(contentAreaHeight + layoutConfig.whiteKeyHeight + layoutConfig.keyLabelHeight, 300);
+              const sy = Math.min(2.2, 3 / (3 * Math.cos(r) - Math.sin(r)));
+              return `perspective(${Math.round(viewH * 3)}px) rotateX(${tiltDeg}deg) scaleY(${sy.toFixed(3)})`;
+            })(),
+            transformOrigin: "50% 100%",
+          }
+        : null),
+    },
+    ...(tiltActive ? { "data-tilt-root": "1" } : null),
+  };
   const bgOpacity = themeSettings.backgroundOpacity ?? 0;
   const isImageActive = !!themeSettings.backgroundUrl && bgOpacity > 0;
   const sheetMusicBackgroundColor = isImageActive ? "transparent" : "#ffffff";
@@ -8506,10 +8544,7 @@ const AppContent: React.FC = () => {
               >
                 <div
                   className="flex flex-col justify-end relative"
-                  style={{
-                    width: `${baseCalculatedPianoWidth}px`,
-                    height: "100%",
-                  }}
+                  {...tiltRootProps}
                 >
                   <AnimatePresence>
                     {displayJudgment && (displayJudgment.type !== 'perfect' || showPerfectJudgment) && (
@@ -8555,6 +8590,7 @@ const AppContent: React.FC = () => {
                       />
                     ) : instrumentMode === "drum" && viewMode === "drum_mania" ? (
                       <DrumManiaView
+                        tiltDeg={drumTiltDeg}
                         hidePads={false}
                         currentTimeMs={musicalCurrentTimeMs}
                         playbackData={notesForGame}
@@ -8618,13 +8654,14 @@ const AppContent: React.FC = () => {
                       <FallingNotesArea
                         key={`falling-${viewMode}`}
                         pedalEvents={pedalEvents}
+                        chordSpans={chordSpans}
                         notes={notesForFallingView}
                         visualDurationByNoteId={majorVisualDurationByNoteId}
                         currentTimeMs={musicalCurrentTimeMs}
                         keyPositions={keyPositionsMap}
                         activeMidiNotesInfo={activePlaybackNotesInfo}
                         width={baseCalculatedPianoWidth}
-                        actualHeight={contentAreaHeight}
+                        actualHeight={fallingAreaHeight}
                         pixelsPerMillisecond={
                           BASE_PIXELS_PER_MILLISECOND * noteSpeedMultiplier
                         }
@@ -8724,7 +8761,8 @@ const AppContent: React.FC = () => {
                         instrumentMode={instrumentMode}
                         resolutionScale={resolutionScale}
                         noteLabelType={noteLabelType}
-                        showDynamics={showDynamics}
+                        chordSpans={chordSpans}
+                      showDynamics={showDynamics}
                         pedalEvents={pedalEvents}
                         showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       />
@@ -9125,6 +9163,8 @@ const AppContent: React.FC = () => {
             onDrumPadsOverlayOpacityChange={setDrumPadsOverlayOpacity}
             showDynamics={showDynamics}
             onShowDynamicsChange={setShowDynamics}
+            showChords={showChords}
+            onShowChordsChange={instrumentMode === 'piano' ? setShowChords : undefined}
           />
         </div>
       )}
@@ -9449,10 +9489,7 @@ const AppContent: React.FC = () => {
             <>
               <div
                 className="flex flex-col justify-end relative"
-                style={{
-                  width: `${baseCalculatedPianoWidth}px`,
-                  height: "100%",
-                }}
+                {...tiltRootProps}
               >
                 <AnimatePresence>
                   {displayJudgment && (displayJudgment.type !== 'perfect' || showPerfectJudgment) && (
@@ -9477,6 +9514,7 @@ const AppContent: React.FC = () => {
                     instrumentMode === "drum" &&
                     viewMode === "drum_mania" ? (
                     <DrumManiaView
+                        tiltDeg={drumTiltDeg}
                         hidePads={false}
                       key="freeplay-drum-mania"
                       currentTimeMs={freePlayElapsedTime}
@@ -9571,7 +9609,7 @@ const AppContent: React.FC = () => {
                         keyPositions={keyPositionsMap}
                         activeMidiNotesInfo={new Map()}
                         width={baseCalculatedPianoWidth}
-                        actualHeight={contentAreaHeight}
+                        actualHeight={fallingAreaHeight}
                         pixelsPerMillisecond={
                           BASE_PIXELS_PER_MILLISECOND * noteSpeedMultiplier
                         }
@@ -9620,6 +9658,7 @@ const AppContent: React.FC = () => {
                     />
                   ) : instrumentMode === "drum" && viewMode === "drum_mania" ? (
                     <DrumManiaView
+                        tiltDeg={drumTiltDeg}
                         hidePads={false}
                       key="game-drum-mania"
                       currentTimeMs={musicalCurrentTimeMs}
@@ -9687,13 +9726,15 @@ const AppContent: React.FC = () => {
                     <FallingNotesArea
                       key={`falling-freeplay-${viewMode}`}
                       pedalEvents={pedalEvents}
+                      chordSpans={chordSpans}
+                      hideStats={true}
                       notes={notesForFallingView}
                       visualDurationByNoteId={majorVisualDurationByNoteId}
                       currentTimeMs={musicalCurrentTimeMs}
                       keyPositions={keyPositionsMap}
                       activeMidiNotesInfo={activePlaybackNotesInfo}
                       width={baseCalculatedPianoWidth}
-                      actualHeight={contentAreaHeight}
+                      actualHeight={fallingAreaHeight}
                       pixelsPerMillisecond={
                         BASE_PIXELS_PER_MILLISECOND * noteSpeedMultiplier
                       }
@@ -9792,6 +9833,7 @@ const AppContent: React.FC = () => {
                       lowDetailMode={lowDetailMode}
                       resolutionScale={resolutionScale}
                       noteLabelType={noteLabelType}
+                      chordSpans={chordSpans}
                       showDynamics={showDynamics}
                       pedalEvents={pedalEvents}
                       showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
@@ -9837,6 +9879,18 @@ const AppContent: React.FC = () => {
                       resolutionScale={resolutionScale}
                     />
                     {showHand3D && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
+                    {viewMode === "falling" && !isFreePlayMode && (
+                      <div className="absolute bottom-4 left-2 z-[45] pointer-events-none select-none rounded-lg border border-white/10 bg-slate-900/85 px-2.5 py-1.5 font-mono text-sm tabular-nums text-white shadow-xl">
+                        <div className="flex justify-between gap-4 border-b border-white/5 pb-1">
+                          <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">Key</span>
+                          <span className="font-bold text-cyan-400">{formatKeySignatureForDisplay(getActiveKeySignature(musicalCurrentTimeMs, signatureEvents, initialKeySignature))}</span>
+                        </div>
+                        <div className="flex justify-between gap-4 pt-1">
+                          <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">BPM</span>
+                          <span className="font-bold text-yellow-400">{Math.round(activeBpmForDisplay)}</span>
+                        </div>
+                      </div>
+                    )}
                     {(gameSettings?.isNonStop ?? false) && (
                       <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
                         <OffsetIndicator

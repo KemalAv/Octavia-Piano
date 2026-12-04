@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActiveMidiNoteInfo, MidiNotePlaybackItem, DrumPadConfig, ThemeSettings, FreePlayLiveNote } from '../types';
 import { DRUM_KEYBOARD_MAP, DRUM_PADS, BOTTOM_DRUM_PADS } from '../constants';
-import { getDynamicFromVelocity, getVelocityOutlineColor } from '../utils';
+import { getDynamicFromVelocity, getVelocityOutlineColor, getPointerInElement } from '../utils';
 import { computeClosedHatRanges, ClosedHatRange } from '../closedHiHat';
 
 
@@ -169,11 +169,10 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        const rect = canvas.getBoundingClientRect();
-        
+        const pt = getPointerInElement(canvas, e.clientX, e.clientY);
         // Exact normalized position mapped directly to logical dimensions
-        const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
-        const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
+        const x = (pt.x / pt.width) * dimensions.width;
+        const y = (pt.y / pt.height) * dimensions.height;
 
         const layoutScale = typerLayout ? 0.82 : 0.94;
         const centerX = dimensions.width / 2;
@@ -244,9 +243,9 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
         if ((!isPaused || overlay) && onPadDown && onPadUp) {
             const canvas = canvasRef.current;
             if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = ((e.clientX - rect.left) / rect.width) * dimensions.width;
-            const y = ((e.clientY - rect.top) / rect.height) * dimensions.height;
+            const pt = getPointerInElement(canvas, e.clientX, e.clientY);
+            const x = (pt.x / pt.width) * dimensions.width;
+            const y = (pt.y / pt.height) * dimensions.height;
 
             const layoutScale = typerLayout ? 0.82 : 0.94;
             const centerX = dimensions.width / 2;
@@ -351,9 +350,9 @@ export const DrumView: React.FC<DrumViewProps> = React.memo(({
     const isOnPad = (clientX: number, clientY: number): boolean => {
         const canvas = canvasRef.current;
         if (!canvas || !dimensions.width) return false;
-        const rect = canvas.getBoundingClientRect();
-        const x = ((clientX - rect.left) / rect.width) * dimensions.width;
-        const y = ((clientY - rect.top) / rect.height) * dimensions.height;
+        const pt = getPointerInElement(canvas, clientX, clientY);
+        const x = (pt.x / pt.width) * dimensions.width;
+        const y = (pt.y / pt.height) * dimensions.height;
         const layoutScale = typerLayout ? 0.82 : 0.94;
         const centerX = dimensions.width / 2;
         const centerY = dimensions.height / 2;

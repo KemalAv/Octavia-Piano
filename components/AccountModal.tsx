@@ -418,14 +418,14 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
 
   return (
     <div
-      className={`fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-3 sm:p-4 transition-opacity duration-300 ease-in-out ${isRendered ? 'bg-opacity-80' : 'bg-opacity-0'}`}
+      className={`fixed inset-0 bg-slate-950 flex items-start justify-center z-50 p-3 sm:p-4 overflow-y-auto overscroll-contain transition-opacity duration-300 ease-in-out ${isRendered ? 'bg-opacity-80' : 'bg-opacity-0'}`}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="account-modal-title"
     >
       <div
-        className={`bg-slate-800/80 backdrop-blur-sm p-4 sm:p-6 md:p-8 rounded-xl shadow-2xl max-w-5xl w-full min-w-0 ring-1 ring-slate-700 flex flex-col max-h-[96vh] overflow-y-auto transform transition-all duration-300 ease-in-out ${isRendered ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
+        className={`bg-slate-800/80 backdrop-blur-sm p-4 sm:p-6 md:p-8 rounded-xl shadow-2xl max-w-5xl w-full min-w-0 ring-1 ring-slate-700 flex flex-col my-auto transform transition-all duration-300 ease-in-out ${isRendered ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
         onClick={(e) => e.stopPropagation()}
         role="document"
       >
@@ -564,7 +564,7 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
                             {t.loadingScores}
                         </div>
                     ) : topScores.length > 0 ? (
-                        <div className="flex-grow min-h-[50vh] overflow-x-auto overflow-y-auto custom-scrollbar bg-slate-900/50 rounded-lg p-2 ring-1 ring-slate-700/50">
+                        <div className="flex-grow min-h-[240px] max-h-[55vh] overflow-x-auto overflow-y-auto custom-scrollbar bg-slate-900/50 rounded-lg p-2 ring-1 ring-slate-700/50">
                             <table className="w-full min-w-[280px] text-left table-auto">
                                 <thead className="sticky top-0 bg-slate-900/80 backdrop-blur-sm">
                                     <tr>

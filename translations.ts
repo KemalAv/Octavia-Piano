@@ -74,6 +74,8 @@ export interface TranslationDictionary {
   showDrumPadsDesc: string;
   showDynamics: string;
   showDynamicsDesc: string;
+  showChords: string;
+  showChordsDesc: string;
   inGameResolution: string;
   appearingKeysOpacity: string;
   appearingKeysOpacityDesc: string;
@@ -540,6 +542,8 @@ export const translations: Record<AppLanguage, TranslationDictionary> = {
     showDrumPadsDesc: "Shows interactive drum pads on the bottom of the screen in drum modes other than Drum Typer (Drum Mania, Sheet Music) for touch/mobile play. (Default: Off)",
     showDynamics: "Show Dynamics & Velocity",
     showDynamicsDesc: "Show musical dynamic markings (p, mf, f, etc.) on Sheet Music and note velocity outline colors. (Default: Off)",
+    showChords: "Show Chord Detection",
+    showChordsDesc: "Shows the detected chord on every beat (and the next ones) while playing piano. (Default: On)",
     inGameResolution: "In-Game View Resolution",
     appearingKeysOpacity: "Appearing Keys Opacity",
     appearingKeysOpacityDesc: "Controls the base visibility of keys/pads in Qwerty Typer & Drum Typer. 0% hides keys entirely until notes approach.",
@@ -995,6 +999,8 @@ export const translations: Record<AppLanguage, TranslationDictionary> = {
     showDrumPadsDesc: "Menampilkan pad drum interaktif di bagian bawah layar pada mode selain Drum Typer (Drum Mania, Partitur) untuk permainan sentuh/HP. (Default: Tidak Aktif)",
     showDynamics: "Tampilkan Dinamika & Velocity",
     showDynamicsDesc: "Menampilkan tanda dinamika musik (p, mf, f, dll.) di partitur dan outline warna velocity not. (Default: Mati)",
+    showChords: "Tampilkan Deteksi Chord",
+    showChordsDesc: "Menampilkan chord yang terdeteksi di setiap beat (beserta chord berikutnya) saat bermain piano. (Default: Nyala)",
     inGameResolution: "Resolusi Tampilan Dalam Game",
     appearingKeysOpacity: "Opasitas Tuts/Pad Qwerty Typer",
     appearingKeysOpacityDesc: "Mengatur transparansi dasar tuts/pad pada Qwerty Typer & Drum Typer. 0% menyembunyikan tuts hingga nada mendekat.",
@@ -1450,6 +1456,8 @@ export const translations: Record<AppLanguage, TranslationDictionary> = {
     showDrumPadsDesc: "Muestra los pads interactivos de batería en modos distintos a Drum Typer (Drum Mania, Partitura) para jugar en pantallas táctiles o móviles. (Por defecto: Desactivado)",
     showDynamics: "Mostrar Dinámica y Velocidad",
     showDynamicsDesc: "Muestra marcas dinámicas musicales (p, mf, f, etc.) en la partitura y contornos según la velocidad de pulsación. (Por defecto: Desactivado)",
+    showChords: "Mostrar detección de acordes",
+    showChordsDesc: "Muestra el acorde detectado en cada pulso (y los siguientes) al tocar piano. (Por defecto: Activado)",
     inGameResolution: "Resolución de Vista en Juego",
     appearingKeysOpacity: "Opacidad de Teclas Emergentes",
     appearingKeysOpacityDesc: "Controla la visibilidad base de teclas/pads en Qwerty Typer y Drum Typer. 0% oculta las teclas hasta que las notas se acercan.",

@@ -118,6 +118,8 @@ interface SettingsProps {
   drumPadsOverlayOpacity?: number;
   onDrumPadsOverlayOpacityChange?: (value: number) => void;
   showDynamics?: boolean;
+  showChords?: boolean;
+  onShowChordsChange?: (value: boolean) => void;
   onShowDynamicsChange?: (value: boolean) => void;
 }
 
@@ -220,6 +222,8 @@ export const Settings: React.FC<SettingsProps> = (props) => {
     drumPadsOverlayOpacity = 70,
     onDrumPadsOverlayOpacityChange,
     showDynamics = false,
+    showChords = true,
+    onShowChordsChange,
     onShowDynamicsChange,
     appLanguage = 'en',
     onLanguageChange,
@@ -808,8 +812,8 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                 </>
               );
             })()}
-            <ToggleRow id="show-piano-tiles" label={t.showPianoTilesBg} checked={showPianoTilesBackground} onChange={onShowPianoTilesBackgroundChange} />
-            {showPianoTilesBackground && (
+            {instrumentMode !== 'drum' && <ToggleRow id="show-piano-tiles" label={t.showPianoTilesBg} checked={showPianoTilesBackground} onChange={onShowPianoTilesBackgroundChange} />}
+            {instrumentMode !== 'drum' && showPianoTilesBackground && (
                 <SettingRow label={`${t.pianoTilesOpacity} (${themeSettings.pianoTilesOpacity || 50}%)`} htmlFor="piano-tiles-opacity">
                     <input 
                         id="piano-tiles-opacity" 
@@ -864,6 +868,12 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                 )}
               </>
             )}
+            {onShowChordsChange && (
+              <>
+                <ToggleRow id="show-chords" label={t.showChords} checked={showChords} onChange={onShowChordsChange} />
+                <p className="-mt-3 mb-4 text-xs text-slate-400">{t.showChordsDesc}</p>
+              </>
+            )}
             {onShowDynamicsChange && (
               <>
                 <ToggleRow
@@ -875,6 +885,35 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                 <p className="-mt-3 mb-4 text-xs text-slate-400">
                   {t.showDynamicsDesc}
                 </p>
+              </>
+            )}
+            {((viewMode === 'falling' && instrumentMode === 'piano') || (viewMode === 'drum_mania' && instrumentMode === 'drum')) && (
+              <>
+                <ToggleRow
+                  id="falling-tilt-on"
+                  label={appLanguage === 'id' ? 'Tampilan Perspektif (miring)' : appLanguage === 'es' ? 'Vista en Perspectiva' : 'Perspective View (tilted)'}
+                  checked={themeSettings.fallingNotesTiltEnabled ?? false}
+                  onChange={checked => onThemeSettingsChange({ ...themeSettings, fallingNotesTiltEnabled: checked })}
+                />
+                <p className="-mt-3 mb-4 text-xs text-slate-400">
+                  {instrumentMode === 'drum'
+                    ? (appLanguage === 'id' ? 'Not jatuh dan pad Drum Mania dimiringkan seperti 3D. Overlay Show Drum Pads tetap datar.' : appLanguage === 'es' ? 'Las notas y los pads de Drum Mania se inclinan en 3D. La superposición de pads sigue plana.' : 'Falling notes and the Drum Mania pads are tilted in 3D. The Show Drum Pads overlay stays flat.')
+                    : (appLanguage === 'id' ? 'Not jatuh dan tuts piano dimiringkan bersama seperti 3D.' : appLanguage === 'es' ? 'Las notas y las teclas se inclinan juntas en 3D.' : 'Falling notes and the piano keys are tilted together in 3D.')}
+                </p>
+                {(themeSettings.fallingNotesTiltEnabled ?? false) && (
+                  <SettingRow label={`${appLanguage === 'id' ? 'Kemiringan' : appLanguage === 'es' ? 'Inclinación' : 'Tilt'} (${themeSettings.fallingNotesTilt ?? 30}°)`} htmlFor="falling-tilt">
+                    <input
+                      id="falling-tilt"
+                      type="range"
+                      min="5"
+                      max="60"
+                      step="1"
+                      value={themeSettings.fallingNotesTilt ?? 30}
+                      onChange={e => onThemeSettingsChange({ ...themeSettings, fallingNotesTilt: parseInt(e.target.value, 10) })}
+                      className={`${rangeSliderStyle} w-40`}
+                    />
+                  </SettingRow>
+                )}
               </>
             )}
             

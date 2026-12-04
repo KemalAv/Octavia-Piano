@@ -42,6 +42,8 @@ const DURATION_TO_VEXFLOW: { [key: number]: { type: string, dots: number, isTrip
     0.1875: { type: '32', dots: 1 }, 0.125: { type: '32', dots: 0 }, 
     0.09375: { type: '64', dots: 1 }, 0.0625: { type: '64', dots: 0 },
     0.046875: { type: '128', dots: 1 }, 0.03125: { type: '128', dots: 0 },
+    // double-dotted (a dotted note followed by a short note: 1.75 + 0.25, 0.875 + 0.125, ...)
+    3.5: { type: 'h', dots: 2 }, 1.75: { type: 'q', dots: 2 }, 0.875: { type: '8', dots: 2 }, 0.4375: { type: '16', dots: 2 },
     // Legit triplets (3 in time of 2)
     [8/3]: { type: '1', dots: 0, isTriplet: true },   // Whole note triplet (1/1)
     [4/3]: { type: '2', dots: 0, isTriplet: true },   // Half note triplet (1/2)
@@ -190,25 +192,40 @@ function getDurationValue(vexDuration: { type: string, dots: number, isTriplet?:
 
 function quantizeMusicalDuration(q: number): number {
     // 1. Triplets (preserve triplets with exact mathematical fractions)
-    if (Math.abs(q - 1/3) < 0.045) return 1/3;       // 8th note triplet (0.3333)
-    if (Math.abs(q - 1/6) < 0.030) return 1/6;       // 16th note triplet (0.1667)
-    if (Math.abs(q - 2/3) < 0.055) return 2/3;       // Quarter note triplet (0.6667)
-    if (Math.abs(q - 4/3) < 0.075) return 4/3;       // Half note triplet (1.3333)
+    if (Math.abs(q - 1/3) < 0.032) return 1/3;       // 8th note triplet (0.3333)
+    if (Math.abs(q - 1/6) < 0.017) return 1/6;       // 16th note triplet (0.1667)
+    if (Math.abs(q - 2/3) < 0.04) return 2/3;       // Quarter note triplet (0.6667)
+    if (Math.abs(q - 4/3) < 0.06) return 4/3;       // Half note triplet (1.3333)
     if (Math.abs(q - 8/3) < 0.085) return 8/3;       // Whole note triplet (2.6667)
     if (Math.abs(q - 1/12) < 0.020) return 1/12;     // 32nd note triplet (0.0833)
 
     // 2. Standard note durations (clean snapping for long notes and regular notes)
-    if (q >= 3.45 && q <= 4.45) return 4;           // Whole note (w)
-    if (q >= 2.75 && q <= 3.35) return 3;           // Dotted half note (h.)
-    if (q >= 1.70 && q <= 2.30) return 2;           // Half note (h)
+    if (q >= 3.56 && q <= 4.45) return 4;           // Whole note (w)
+    if (q >= 3.40 && q < 3.56) return 3.5;          // Double-dotted half note (h..)
+    if (q >= 2.88 && q <= 3.35) return 3;           // Dotted half note (h.)
+    if (q >= 1.81 && q <= 2.30) return 2;           // Half note (h)
+    if (q >= 1.69 && q < 1.81) return 1.75;         // Double-dotted quarter note (q..)
     if (q >= 1.42 && q <= 1.62) return 1.5;         // Dotted quarter note (q.)
-    if (q >= 0.82 && q <= 1.20) return 1;           // Quarter note (q)
+    if (q >= 0.90 && q <= 1.20) return 1;           // Quarter note (q)
+    if (q >= 0.855 && q < 0.90) return 0.875;       // Double-dotted 8th note (8..)
+    if (q >= 0.82 && q < 0.855) return 1;           // Quarter note (q)
     if (q >= 0.72 && q <= 0.80) return 0.75;        // Dotted 8th note (8.)
     if (q >= 0.44 && q <= 0.58) return 0.5;         // 8th note (8)
     if (q >= 0.22 && q <= 0.28) return 0.25;        // 16th note (16)
     if (q >= 0.11 && q <= 0.14) return 0.125;       // 32nd note (32)
 
     return q;
+}
+
+// A distance between two onsets that is a dotted length (3, 1.5, 0.75, 0.375 beats, or double-dotted):
+// a note played a little short of it is still written as that dotted note, not as a shorter note + rest.
+function isTripletLike(q: number): boolean {
+    return [1/6, 1/3, 2/3, 4/3, 8/3].some(v => Math.abs(q - v) < 0.06);
+}
+
+function isDottedInterval(q: number): boolean {
+    for (const v of [3.5, 3, 1.75, 1.5, 0.875, 0.75, 0.375]) if (Math.abs(q - v) <= 0.1 * v + 0.02) return true;
+    return false;
 }
 
 function getClosestCommonDuration(q: number): number | null {
@@ -225,7 +242,7 @@ function getClosestCommonDuration(q: number): number | null {
 }
 
 const STANDARD_NON_TRIPLET_DURATIONS: number[] = [
-    4, 3, 2, 1.5, 1, 0.75, 0.5, 0.375, 0.25, 0.1875, 0.125, 0.09375, 0.0625, 0.046875, 0.03125
+    4, 3.5, 3, 2, 1.75, 1.5, 1, 0.875, 0.75, 0.5, 0.4375, 0.375, 0.25, 0.1875, 0.125, 0.09375, 0.0625, 0.046875, 0.03125
 ];
 
 function getSingleDurationFromBeats(durationInQuarterNotes: number): { type: string, dots: number, isTriplet?: boolean } {
@@ -545,9 +562,29 @@ function processHandAndAccidentals(
             && maxAvailableMs <= 0.55 * localMsPerQuarter && maxAvailableMs >= 0.2 * localMsPerQuarter; // 8ths and 16ths
         if (showOnlyMajorRests) {
             durationForGroupMs = maxAvailableMs;
+            // "Tidy" mode writes every note up to the next one as a single value, with no ties. A distance
+            // with no single value (2.5 beats, 1.25 ...) is not rounded to a wrong note length: the note
+            // keeps the length it was actually played (a half note) and the rest of the way is a rest.
+            const ioiQ = maxAvailableMs / localMsPerQuarter;
+            const fitsSingle = ioiQ <= 0
+                || Object.keys(DURATION_TO_VEXFLOW).some(k => Math.abs(Number(k) - ioiQ) <= 0.06 * Math.max(1, Number(k)))
+                || isTripletLike(ioiQ) || ioiQ < 0.3 || ioiQ > 4.6;
+            if (!fitsSingle) {
+                const playedQ = maxNoteDurationMs / localMsPerQuarter;
+                const v = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= playedQ * 1.12 + 0.02 && d <= ioiQ + 0.01);
+                if (v !== undefined && ioiQ - v >= 0.25) durationForGroupMs = v * localMsPerQuarter;
+            }
         } else if (isStaccato) {
             durationForGroupMs = maxAvailableMs;
-        } else if (gapInQuarters < 0.25 || (maxAvailableMs > 0 && maxNoteDurationMs / maxAvailableMs >= 0.70)) {
+        } else if (maxAvailableMs > 0 && gapInQuarters >= 0.25 && maxNoteDurationMs / maxAvailableMs <= 0.8
+            && !DURATION_TO_VEXFLOW[Math.round(maxAvailableMs / localMsPerQuarter * 8) / 8]
+            && !isTripletLike(maxAvailableMs / localMsPerQuarter)
+            && DURATION_TO_VEXFLOW[quantizeMusicalDuration(maxNoteDurationMs / localMsPerQuarter)]
+            && !DURATION_TO_VEXFLOW[quantizeMusicalDuration(maxNoteDurationMs / localMsPerQuarter)].isTriplet) {
+            // The distance to the next note (2.5 beats, 1.25 ...) has no single written value, and the note
+            // let go clearly before it has one (a half note, then a rest): written as played, not tied over the gap.
+            durationForGroupMs = maxNoteDurationMs;
+        } else if (gapInQuarters < 0.25 || (maxAvailableMs > 0 && (maxNoteDurationMs / maxAvailableMs >= 0.60 || (maxNoteDurationMs / maxAvailableMs >= 0.45 && isDottedInterval(maxAvailableMs / localMsPerQuarter))))) {
             // Sensitivitas celah antar-not pada mode realistis piano: gabungkan jika legato / celah kecil
             durationForGroupMs = maxAvailableMs;
         } else {
@@ -660,7 +697,15 @@ function processHandAndAccidentals(
             }
             // (a bar snapped to a rhythm grid has exact lengths: those are written exactly, so the
             // two hands stay aligned; rounding is only for bars left in free rhythm)
-            if (!exactBar && Math.abs(nearest - d) <= 0.15 * d) {
+            // A length on the 32nd grid that no single note can write (a half + an 8th = 2.5, a quarter +
+            // a 16th = 1.25, ...) really sounds that long: written as tied notes, not cut short with a rest.
+            const gridQ = Math.round(d * 8) / 8;
+            const onTieGrid = Math.abs(d - gridQ) <= 0.04 && gridQ > 0.5 && !DURATION_TO_VEXFLOW[gridQ]
+                && gridQ <= d + nextRestQ + 0.04;
+            if (onTieGrid) {
+                if (gridQ > d && nextRestQ > 0) takeFromRest(gridQ);
+                decomposedDurations = decomposeDuration(gridQ, true);
+            } else if (!exactBar && Math.abs(nearest - d) <= 0.15 * d) {
                 if (nearest > d && nextRestQ > 0) takeFromRest(nearest);
                 decomposedDurations = [DURATION_TO_VEXFLOW[nearest]];
                 if (d - nearest >= 0.1) restAfterQuarters = d - nearest; // what it no longer covers, as a rest
@@ -983,6 +1028,11 @@ function quantizeFragmentsToBars(frags: NoteFragment[], barLines: number[], tmap
     if (!(barLen > 0)) continue;
     const onsets = idx.map(k => tmap.beatsAt(frags[k].timeMs) - base);
 
+    const gridError = (g: number) => {
+      let sum = 0;
+      for (const p of onsets) sum += Math.abs(p - Math.round(p / g) * g);
+      return sum / onsets.length;
+    };
     const fits = (g: number) => {
       let sum = 0, worst = 0;
       for (const p of onsets) {
@@ -1011,11 +1061,15 @@ function quantizeFragmentsToBars(frags: NoteFragment[], barLines: number[], tmap
       return false;
     };
     let grid = 0;
-    for (const g of RHYTHM_GRIDS) {
-      if (!fits(g)) continue;
-      if (collides(g)) continue;
-      grid = g;
-      break;
+    // The simplest grid that fits wins, unless a later one explains the onsets clearly better
+    // (a dotted 16th + 32nd pattern "fits" a sixteenth-triplet grid loosely but sits exactly on
+    // the 32nd grid).
+    const usable = RHYTHM_GRIDS.filter(g => fits(g) && !collides(g));
+    if (usable.length) {
+      const errs = usable.map(gridError);
+      const best = Math.min(...errs);
+      const pick = usable.findIndex((_, i) => errs[i] <= best * 1.12 + 0.0015);
+      grid = usable[pick];
     }
     if (!grid) continue; // free rhythm (or no grid keeps the notes apart): keep the timing as played
 
@@ -1136,10 +1190,22 @@ export const getVexFlowRenderData = (
             const over = f.timeMs + effectiveDur - (bar ?? Infinity);
             if (bar !== undefined && over > 0 && over < eighthMs / 4) effectiveDur = bar - f.timeMs;
         }
-        const noteEndMs = f.timeMs + effectiveDur;
+        let startMs = f.timeMs;
+        // A note struck a hair before a barline (less than a 64th: played a little early) belongs to the
+        // downbeat; left in the bar before, it would be a sliver of a note tied over the barline.
+        {
+            let lo = 0, hi = effectiveBarLines.length;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (effectiveBarLines[mid] <= f.timeMs + 1) lo = mid + 1; else hi = mid; }
+            const bar = effectiveBarLines[lo];
+            if (bar !== undefined && bar - f.timeMs > 1 && bar - f.timeMs < eighthMs / 8 && f.timeMs + effectiveDur > bar + eighthMs / 4) {
+                effectiveDur -= bar - f.timeMs;
+                startMs = bar;
+            }
+        }
+        const noteEndMs = startMs + effectiveDur;
         return {
-            fragment: f,
-            timeMs: f.timeMs,
+            fragment: startMs === f.timeMs ? f : { ...f, timeMs: startMs, durationMs: effectiveDur },
+            timeMs: startMs,
             effectiveDur,
             noteEndMs
         };

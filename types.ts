@@ -264,6 +264,8 @@ export interface ThemeSettings {
   hitNoteColor: string; // NEW: Added hitNoteColor
   backgroundUrl?: string;
   backgroundOpacity?: number;
+  fallingNotesTiltEnabled?: boolean; // perspective view on/off (default on)
+  fallingNotesTilt?: number; // degrees, 0 = flat; perspective tilt of the falling notes
   pianoTilesOpacity?: number;
 }
 
