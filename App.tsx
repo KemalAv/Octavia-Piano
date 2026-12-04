@@ -2036,7 +2036,7 @@ const AppContent: React.FC = () => {
   // With the drum pads shown they are an overlay: the typer on top is the only controller, the game view underneath takes no pad touches
   const noopPad = useCallback(() => {}, []);
   const [showDynamics, setShowDynamics] = useState<boolean>(false);
-  const [showChords, setShowChords] = useState<boolean>(true);
+  const [showChords, setShowChords] = useState<boolean>(false);
   const [resolutionScale, setResolutionScale] = useState<number>(1.0);
   const [zoomDirection, setZoomDirection] = useState<"normal" | "reverse">(
     DEFAULT_ZOOM_DIRECTION,
@@ -2129,7 +2129,7 @@ const AppContent: React.FC = () => {
           setShowDrumPads(!s.hideDrumPads);
         }
         if (s.showDynamics !== undefined) setShowDynamics(!!s.showDynamics);
-        if (s.showChords !== undefined) setShowChords(!!s.showChords);
+        if (s.showChordDetection !== undefined) setShowChords(!!s.showChordDetection);
         if (s.resolutionScale !== undefined) {
           setResolutionScale(s.resolutionScale);
         } else if (s.lowResolutionMode !== undefined) {
@@ -2185,7 +2185,7 @@ const AppContent: React.FC = () => {
       showDrumPads,
       drumPadsOverlayOpacity,
       showDynamics,
-      showChords,
+      showChordDetection: showChords,
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }, [
@@ -2241,6 +2241,7 @@ const AppContent: React.FC = () => {
     setShowDrumPads(false);
     setDrumPadsOverlayOpacity(70);
     setShowDynamics(false);
+    setShowChords(false);
     setMasterVolume(DEFAULT_MASTER_VOLUME);
     setMetronomeVolume(DEFAULT_METRONOME_VOLUME);
     setMp3Volume(DEFAULT_MP3_VOLUME);
@@ -2279,6 +2280,10 @@ const AppContent: React.FC = () => {
     setLastPianoViewMode(DEFAULT_VIEW_MODE);
     setLastDrumViewMode("drum_mania");
     setResolutionScale(1.0);
+    setLowDetailMode(true);
+    setUiZoom(100);
+    setGameplayStyle("piano");
+    setDrumInputMode("non-midi");
     localStorage.removeItem(SETTINGS_KEY);
   }, []);
 
@@ -5716,8 +5721,8 @@ const AppContent: React.FC = () => {
     let endMs = 0;
     for (const n of playbackNotes) endMs = Math.max(endMs, n.timeMs + n.durationMs);
     const beats = getBeatTimesInWindow(0, endMs + 1000, 1, currentTempoBpm || DEFAULT_MUSICXML_TEMPO_BPM, tempoEvents, initialTimeSignature, signatureEvents, barLines);
-    return buildChordTimeline(playbackNotes, beats.map((b) => b.timeMs));
-  }, [instrumentMode, showChords, isFreePlayMode, playbackNotes, currentTempoBpm, tempoEvents, initialTimeSignature, signatureEvents, barLines]);
+    return buildChordTimeline(playbackNotes, beats.map((b) => b.timeMs), barLines, pedalEvents, (t) => getActiveKeySignature(t, signatureEvents, initialKeySignature));
+  }, [instrumentMode, showChords, isFreePlayMode, playbackNotes, currentTempoBpm, tempoEvents, initialTimeSignature, signatureEvents, barLines, pedalEvents, initialKeySignature]);
   const displayScale = speedScaleAt(notesForGame, musicalCurrentTimeMs, playbackTempoMultiplier);
   const displayPerfectWindow = basePerfectWindow * displayScale;
   const displayGreatWindow = baseGreatWindow * displayScale;

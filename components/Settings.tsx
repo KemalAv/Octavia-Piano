@@ -222,7 +222,7 @@ export const Settings: React.FC<SettingsProps> = (props) => {
     drumPadsOverlayOpacity = 70,
     onDrumPadsOverlayOpacityChange,
     showDynamics = false,
-    showChords = true,
+    showChords = false,
     onShowChordsChange,
     onShowDynamicsChange,
     appLanguage = 'en',
