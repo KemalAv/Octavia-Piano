@@ -8,7 +8,37 @@ import { preloadAudioUrl, isAudioCached, downloadAndCacheAudio, getFromAudioCach
 
 // Constants for editing
 const TICKS_PER_QUARTER = 480;
+const MIN_BPM = 20;
+const MAX_BPM = 500;
+const BPM_RANGE = MAX_BPM - MIN_BPM;
 const RULER_HEIGHT = 50;
+
+const clampBpm = (bpm: number): number => {
+    if (!Number.isFinite(bpm)) return 120;
+    return Math.max(MIN_BPM, Math.min(MAX_BPM, bpm));
+};
+
+const roundQuarterBpm = (bpm: number): number => Math.round(clampBpm(bpm) * 4) / 4;
+
+const normalizeTempos = (tempos: EditorTempo[]): EditorTempo[] => {
+    const byTick = new Map<number, number>();
+    for (const t of tempos) {
+        if (!t) continue;
+        const tick = Math.max(0, Math.round(Number.isFinite(t.ticks) ? t.ticks : 0));
+        byTick.set(tick, clampBpm(t.bpm));
+    }
+    const normalized = Array.from(byTick.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([ticks, bpm]) => ({ ticks, bpm }));
+
+    if (normalized.length === 0) {
+        return [{ ticks: 0, bpm: 120 }];
+    }
+    if (normalized[0].ticks > 0) {
+        normalized.unshift({ ticks: 0, bpm: normalized[0].bpm });
+    }
+    return normalized;
+};
 const SIDEBAR_WIDTH = 60;
 const BASE_ROW_HEIGHT = 22;
 
@@ -217,11 +247,13 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isSettingsRendered, setIsSettingsRendered] = useState(false);
     const [gridOrientation, setGridOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
-    const [tapTimes, setTapTimes] = useState<number[]>([]);
+    const tapTimesRef = useRef<number[]>([]);
     const [backingTrackCurrentTime, setBackingTrackCurrentTime] = useState(0);
     const [backingTrackDuration, setBackingTrackDuration] = useState(0);
     const [isAudioOnlyPlaying, setIsAudioOnlyPlaying] = useState(false);
     const [metronomeMode, setMetronomeMode] = useState<'off' | 'beat' | 'bar'>('off');
+    const metronomeModeRef = useRef(metronomeMode);
+    useEffect(() => { metronomeModeRef.current = metronomeMode; }, [metronomeMode]);
     const [metronomeVolume, setMetronomeVolume] = useState(1.0);
     const [metronomeBeat, setMetronomeBeat] = useState<{ isStrong: boolean; timeMs: number } | null>(null);
     const lastVisualBeatTimeRef = useRef<number>(-1);
@@ -233,6 +265,8 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     const [dragInfo, setDragInfo] = useState<DragInfo | null>(null);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
     const isDraggingRef = useRef(false);
+    const hasDraggedTempoRef = useRef(false);
+    const tempoDragPushedHistoryRef = useRef(false);
 
     const [clipboard, setClipboard] = useState<EditorNote[]>([]);
 
@@ -412,35 +446,40 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
     const handleTapTempo = useCallback(() => {
         const now = performance.now();
-        setTapTimes(prev => {
-            const newTimes = [...prev, now].filter(t => now - t < 3000); // Keep last 3 seconds
-            if (newTimes.length >= 2) {
-                const intervals = [];
-                for (let i = 1; i < newTimes.length; i++) {
-                    intervals.push(newTimes[i] - newTimes[i - 1]);
-                }
-                const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-                const bpm = 60000 / avgInterval;
-                const roundedBpm = Math.round(bpm * 4) / 4;
+        const newTimes = [...tapTimesRef.current, now].filter(t => now - t < 3000); // Keep last 3 seconds
+        tapTimesRef.current = newTimes;
 
-                setEditorState(prev => {
-                    if (!prev) return prev;
-                    const newTempos = [...prev.tempos];
-                    const existingIndex = newTempos.findIndex(t => t.ticks === cursorTick);
-                    if (existingIndex !== -1) {
-                        newTempos[existingIndex] = { ...newTempos[existingIndex], bpm: roundedBpm };
-                    } else {
-                        const precedingIndex = [...newTempos].reverse().findIndex(t => t.ticks <= cursorTick);
-                        if (precedingIndex !== -1) {
-                            const realIndex = newTempos.length - 1 - precedingIndex;
-                            newTempos[realIndex] = { ...newTempos[realIndex], bpm: roundedBpm };
+        if (newTimes.length >= 2) {
+            const intervals: number[] = [];
+            for (let i = 1; i < newTimes.length; i++) {
+                const dt = newTimes[i] - newTimes[i - 1];
+                if (dt > 0) intervals.push(dt);
+            }
+            if (intervals.length === 0) return;
+            const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+            if (avgInterval <= 0) return;
+            const roundedBpm = roundQuarterBpm(60000 / avgInterval);
+
+            setEditorState(prev => {
+                if (!prev) return prev;
+                const normalized = normalizeTempos(prev.tempos);
+                const targetTick = Math.max(0, Math.round(cursorTick));
+                const existingIndex = normalized.findIndex(t => t.ticks === targetTick);
+                if (existingIndex !== -1) {
+                    normalized[existingIndex] = { ...normalized[existingIndex], bpm: roundedBpm };
+                } else {
+                    let realIndex = 0;
+                    for (let i = normalized.length - 1; i >= 0; i--) {
+                        if (normalized[i].ticks <= targetTick) {
+                            realIndex = i;
+                            break;
                         }
                     }
-                    return { ...prev, tempos: newTempos.sort((a, b) => a.ticks - b.ticks) };
-                });
-            }
-            return newTimes;
-        });
+                    normalized[realIndex] = { ...normalized[realIndex], bpm: roundedBpm };
+                }
+                return { ...prev, tempos: normalizeTempos(normalized) };
+            });
+        }
     }, [cursorTick, setEditorState]);
 
     const toggleAudioOnly = useCallback(() => {
@@ -631,20 +670,16 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             try {
                 const buffer = await initialMidiFile.arrayBuffer();
                 const midi = new Midi(buffer);
+                const sourcePpq = midi.header.ppq > 0 ? midi.header.ppq : TICKS_PER_QUARTER;
+                const tickScale = TICKS_PER_QUARTER / sourcePpq;
+                const scaleTick = (tick: number) => Math.max(0, Math.round(tick * tickScale));
 
-                let newTempos: EditorTempo[] = midi.header.tempos.map(t => ({ ticks: t.ticks, bpm: t.bpm }));
-
-                if (newTempos.length === 0) {
-                    newTempos.push({ ticks: 0, bpm: 120 });
-                } else {
-                    newTempos.sort((a, b) => a.ticks - b.ticks);
-                    if (newTempos[0].ticks > 0) {
-                        const firstBpm = newTempos[0].bpm;
-                        newTempos.unshift({ ticks: 0, bpm: firstBpm });
-                    } else {
-                        newTempos[0].ticks = 0;
-                    }
-                }
+                const newTempos = normalizeTempos(
+                    midi.header.tempos.map(t => ({
+                        ticks: scaleTick(t.ticks),
+                        bpm: clampBpm(t.bpm),
+                    }))
+                );
 
                 const newNotes: EditorNote[] = [];
                 midi.tracks.forEach((track, i) => {
@@ -659,18 +694,28 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                         let hand: 'left' | 'right' = midi.tracks.length > 1 ? (i % 2 === 0 ? 'right' : 'left') : (midiNote < 60 ? 'left' : 'right');
                         newNotes.push({
                             id: Math.random().toString(36).substr(2, 9),
-                            midi: midiNote, ticks: n.ticks, durationTicks: n.durationTicks,
-                            velocity: n.velocity, hand, selected: false
+                            midi: midiNote,
+                            ticks: scaleTick(n.ticks),
+                            durationTicks: Math.max(1, Math.round(n.durationTicks * tickScale)),
+                            velocity: n.velocity,
+                            hand,
+                            selected: false
                         });
                     });
                 });
 
                 const newSignatureEvents: SignatureEvent[] = [];
-                midi.header.timeSignatures.forEach(ts => newSignatureEvents.push({ ticks: ts.ticks, timeSignature: ts.timeSignature as [number, number] }));
+                midi.header.timeSignatures.forEach(ts => {
+                    const scaledTicks = scaleTick(ts.ticks);
+                    const existing = newSignatureEvents.find(e => e.ticks === scaledTicks);
+                    if (existing) existing.timeSignature = ts.timeSignature as [number, number];
+                    else newSignatureEvents.push({ ticks: scaledTicks, timeSignature: ts.timeSignature as [number, number] });
+                });
                 midi.header.keySignatures.forEach(ks => {
-                    const existing = newSignatureEvents.find(e => e.ticks === ks.ticks);
+                    const scaledTicks = scaleTick(ks.ticks);
+                    const existing = newSignatureEvents.find(e => e.ticks === scaledTicks);
                     if (existing) existing.keySignature = ks.key;
-                    else newSignatureEvents.push({ ticks: ks.ticks, keySignature: ks.key });
+                    else newSignatureEvents.push({ ticks: scaledTicks, keySignature: ks.key });
                 });
                 if (!newSignatureEvents.find(e => e.ticks === 0)) {
                     const detectedKey = guessKeySignature(newNotes.map(n => ({ midi: n.midi, durationMs: n.durationTicks })));
@@ -681,7 +726,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
                 setEditorState({
                     notes: newNotes,
-                    tempos: newTempos.sort((a, b) => a.ticks - b.ticks),
+                    tempos: newTempos,
                     signatureEvents: newSignatureEvents.sort((a, b) => a.ticks - b.ticks)
                 });
 
@@ -865,38 +910,46 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         return barStartTicks[currentBarIndex] ?? 0;
     }, [barStartTicks, cursorTick]);
 
-    const sortedTempos = useMemo(() => [...(editorState?.tempos || [])].sort((a, b) => a.ticks - b.ticks), [editorState]);
+    const sortedTempos = useMemo(() => normalizeTempos(editorState?.tempos || []), [editorState]);
 
-    const ticksToMs = useCallback((targetTicks: number) => {
-        let ms = 0; let lastTick = 0;
-        for (let i = 0; i < sortedTempos.length; i++) {
-            const currentTempoEvent = sortedTempos[i];
+    const ticksToMsForTempos = useCallback((targetTicks: number, tempoList: EditorTempo[]) => {
+        if (targetTicks <= 0) return 0;
+        const normalized = normalizeTempos(tempoList);
+        let ms = 0;
+        let lastTick = 0;
+        for (let i = 0; i < normalized.length; i++) {
+            const currentTempoEvent = normalized[i];
             if (targetTicks <= lastTick) break;
             const segmentStartTick = Math.max(lastTick, currentTempoEvent.ticks);
             if (targetTicks <= segmentStartTick) break;
-            const nextTempoEvent = sortedTempos[i + 1];
+            const nextTempoEvent = normalized[i + 1];
             const segmentEndTick = Math.min(targetTicks, nextTempoEvent ? nextTempoEvent.ticks : Infinity);
             const ticksInSegment = segmentEndTick - segmentStartTick;
-            if (ticksInSegment <= 0) { lastTick = segmentEndTick; continue; }
-            const bpm = currentTempoEvent.bpm;
+            if (ticksInSegment <= 0) {
+                lastTick = segmentEndTick;
+                continue;
+            }
+            const bpm = clampBpm(currentTempoEvent.bpm);
             const msPerTick = (60000 / bpm) / TICKS_PER_QUARTER;
             ms += ticksInSegment * msPerTick;
             lastTick = segmentEndTick;
         }
         return ms;
-    }, [sortedTempos]);
+    }, []);
 
-    const msToTicks = useCallback((targetMs: number) => {
+    const msToTicksForTempos = useCallback((targetMs: number, tempoList: EditorTempo[]) => {
         if (targetMs <= 0) return 0;
-        let ticks = 0; let ms = 0;
-        for (let i = 0; i < sortedTempos.length; i++) {
-            const currentTempo = sortedTempos[i];
-            const nextTempo = sortedTempos[i + 1];
+        const normalized = normalizeTempos(tempoList);
+        let ticks = 0;
+        let ms = 0;
+        for (let i = 0; i < normalized.length; i++) {
+            const currentTempo = normalized[i];
+            const nextTempo = normalized[i + 1];
             if (ms >= targetMs) break;
-            const bpm = currentTempo.bpm;
+            const bpm = clampBpm(currentTempo.bpm);
             const msPerTick = (60000 / bpm) / TICKS_PER_QUARTER;
             if (msPerTick <= 0) continue;
-            const ticksInSegment = nextTempo ? nextTempo.ticks - currentTempo.ticks : Infinity;
+            const ticksInSegment = nextTempo ? Math.max(0, nextTempo.ticks - currentTempo.ticks) : Infinity;
             const msInSegment = ticksInSegment * msPerTick;
             if (ms + msInSegment >= targetMs) {
                 ticks += (targetMs - ms) / msPerTick;
@@ -908,7 +961,15 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             }
         }
         return ticks;
-    }, [sortedTempos]);
+    }, []);
+
+    const ticksToMs = useCallback((targetTicks: number) => {
+        return ticksToMsForTempos(targetTicks, sortedTempos);
+    }, [sortedTempos, ticksToMsForTempos]);
+
+    const msToTicks = useCallback((targetMs: number) => {
+        return msToTicksForTempos(targetMs, sortedTempos);
+    }, [sortedTempos, msToTicksForTempos]);
 
     const safePlayBackingTrack = useCallback(async () => {
         if (backingTrackRef.current && backingTrackUrl) {
@@ -1181,34 +1242,33 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
         // Capture playbackStartAudioTime and animationStartTime together AFTER any async audio setup
         // so opening notes at 0:00 and middle-of-MIDI notes share the exact same anchor timeline.
-        const playbackStartAudioTime = audioCtx.currentTime;
-        const animationStartTime = performance.now();
+        let anchorStartMs = playbackStartMs;
+        let anchorAudioTime = audioCtx.currentTime;
+        let anchorPerfTime = performance.now();
+        let lastCursorTick = cursorTick;
         void usedWebAudioBacking;
-        const totalDurationTicks = Math.max(...editorState.notes.map(n => n.ticks + n.durationTicks), 0);
 
         const animate = () => {
             if (!isPlayingRef.current || !audioContextRef.current || !editorStateRef.current) return;
 
             const currentEditorState = editorStateRef.current;
+            const audioNow = audioContextRef.current.currentTime;
+            const safeTicksToMs = (t: number) => ticksToMsForTempos(t, currentEditorState.tempos);
+            const safeMsToTicks = (m: number) => msToTicksForTempos(m, currentEditorState.tempos);
             
-            // Detect state change and re-sync index if needed
+            // Detect state change and re-sync timeline/indices if needed (including live BPM edits)
             if (currentEditorState !== lastProcessedEditorStateRef.current) {
-                const audioNow = audioContextRef.current.currentTime;
-                const currentPlaybackTimeMs = (audioNow - playbackStartAudioTime) * 1000 * playbackSpeedRef.current + playbackStartMs;
-                
-                // Recalculate index based on current time
+                const prevState = lastProcessedEditorStateRef.current;
+                const temposChanged = !prevState || prevState.tempos !== currentEditorState.tempos;
+                if (temposChanged) {
+                    anchorStartMs = safeTicksToMs(lastCursorTick);
+                    anchorAudioTime = audioNow;
+                    anchorPerfTime = performance.now();
+                }
+
+                const currentPlaybackTimeMs = (audioNow - anchorAudioTime) * 1000 * playbackSpeedRef.current + anchorStartMs;
+
                 let newIndex = 0;
-                // Use the ref's ticksToMs to ensure we use the latest tempo map
-                // Note: We need to ensure ticksToMsRef is available and up to date
-                // For now, we can approximate or just scan ticks if we assume ticksToMs is monotonic
-                
-                // Better approach: Find the first note whose time is >= currentPlaybackTimeMs
-                // We can use the current ticksToMs function (which should be fresh if togglePlay recreated)
-                // But if animate is from old closure, ticksToMs is old.
-                // Let's rely on ticksToMsRef.
-                
-                const safeTicksToMs = ticksToMsRef.current;
-                
                 while (newIndex < currentEditorState.notes.length) {
                     const noteTime = safeTicksToMs(currentEditorState.notes[newIndex].ticks);
                     if (noteTime >= currentPlaybackTimeMs) break;
@@ -1226,24 +1286,22 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                 lastProcessedEditorStateRef.current = currentEditorState;
             }
 
-            const audioNow = audioContextRef.current.currentTime;
             const lookaheadMs = 200.0;
             const scheduleUntilAudioTime = audioNow + (lookaheadMs / 1000);
-            const safeTicksToMs = ticksToMsRef.current;
 
             let currentIndex = nextNoteToScheduleIndexRef.current;
             while (currentIndex < currentEditorState.notes.length) {
                 const note = currentEditorState.notes[currentIndex];
                 const noteStartMs = safeTicksToMs(note.ticks);
-                const noteScheduledStartAudioTime = playbackStartAudioTime + (noteStartMs - playbackStartMs) / (1000 * playbackSpeedRef.current);
+                const noteScheduledStartAudioTime = anchorAudioTime + (noteStartMs - anchorStartMs) / (1000 * playbackSpeedRef.current);
 
                 if (noteScheduledStartAudioTime < scheduleUntilAudioTime) {
                     // Only play if it's in the future or very recent past (to avoid catch-up bursts)
                     // If it's more than 100ms in the past, skip it (it's a catch-up)
                     if (noteScheduledStartAudioTime > audioNow - 0.1) {
-                         const durationMs = safeTicksToMs(note.ticks + note.durationTicks) - noteStartMs;
+                        const durationMs = safeTicksToMs(note.ticks + note.durationTicks) - noteStartMs;
                         if (durationMs > 0) {
-                            playNoteSound(note.midi, note.velocity, durationMs / 1000, noteScheduledStartAudioTime).then(res => {
+                            playNoteSound(note.midi, note.velocity, (durationMs / 1000) / playbackSpeedRef.current, noteScheduledStartAudioTime).then(res => {
                                 if (res && isPlayingRef.current) {
                                     activeAudioSources.current.set(note.id, res);
                                 }
@@ -1259,15 +1317,16 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             }
 
             // Schedule Metronome
-            if (metronomeMode !== 'off' && metronomeBuffersRef.current.strong) {
+            const activeMetronomeMode = metronomeModeRef.current;
+            if (activeMetronomeMode !== 'off' && metronomeBuffersRef.current.strong) {
                 let beatIdx = nextBeatToScheduleIndexRef.current;
                 while (beatIdx < allBeatTimesRef.current.length) {
                     const beat = allBeatTimesRef.current[beatIdx];
-                    const beatScheduledStartAudioTime = playbackStartAudioTime + (beat.timeMs - playbackStartMs) / (1000 * playbackSpeedRef.current);
+                    const beatScheduledStartAudioTime = anchorAudioTime + (beat.timeMs - anchorStartMs) / (1000 * playbackSpeedRef.current);
                     
                     if (beatScheduledStartAudioTime < scheduleUntilAudioTime) {
                         if (beatScheduledStartAudioTime > audioNow - 0.1) {
-                            const shouldPlay = metronomeMode === 'beat' || (metronomeMode === 'bar' && beat.isStrong);
+                            const shouldPlay = activeMetronomeMode === 'beat' || (activeMetronomeMode === 'bar' && beat.isStrong);
                             if (shouldPlay) {
                                 const buffer = beat.isStrong ? metronomeBuffersRef.current.strong : metronomeBuffersRef.current.weak;
                                 if (buffer && metronomeGainRef.current) {
@@ -1287,15 +1346,16 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             }
 
             // Update visual metronome
-            const currentPlaybackTimeMs = (audioNow - playbackStartAudioTime) * 1000 * playbackSpeedRef.current + playbackStartMs;
+            const currentPlaybackTimeMs = (audioNow - anchorAudioTime) * 1000 * playbackSpeedRef.current + anchorStartMs;
             const activeBeat = [...allBeatTimesRef.current].reverse().find(b => b.timeMs <= currentPlaybackTimeMs);
             if (activeBeat && lastVisualBeatTimeRef.current !== activeBeat.timeMs) {
                 lastVisualBeatTimeRef.current = activeBeat.timeMs;
                 setMetronomeBeat(activeBeat);
             }
 
-            const elapsedMs = performance.now() - animationStartTime;
-            const newCursorTick = msToTicksRef.current(playbackStartMs + elapsedMs * playbackSpeedRef.current);
+            const elapsedMs = performance.now() - anchorPerfTime;
+            const newCursorTick = safeMsToTicks(anchorStartMs + elapsedMs * playbackSpeedRef.current);
+            lastCursorTick = newCursorTick;
             setCursorTick(newCursorTick);
 
             const totalDurationTicks = Math.max(...currentEditorState.notes.map(n => n.ticks + n.durationTicks), 0);
@@ -1310,7 +1370,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         };
 
         playbackRequestRef.current = requestAnimationFrame(animate);
-    }, [isPlaying, stopPlayback, editorState, cursorTick, ticksToMs, msToTicks, playNoteSound, backingTrackUrl, backingTrackOffset, backingTrackVolume, safePauseBackingTrack, safePlayBackingTrack]);
+    }, [isPlaying, stopPlayback, editorState, cursorTick, ticksToMs, ticksToMsForTempos, msToTicksForTempos, playNoteSound, backingTrackUrl, backingTrackOffset, backingTrackVolume, safePauseBackingTrack, safePlayBackingTrack]);
 
     const snapTick = (tick: number) => { const s = snapTicks; return Math.round(Math.round(tick / s) * s); };
     const effectiveRowHeight = BASE_ROW_HEIGHT * vZoom;
@@ -1478,39 +1538,55 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             });
         } else {
             if (audioContextRef.current) {
-                playNoteSound(note.midi, note.velocity, ticksToMs(note.durationTicks) / 1000, audioContextRef.current.currentTime);
+                const previewDurSec = Math.max(0.05, (ticksToMs(note.ticks + note.durationTicks) - ticksToMs(note.ticks)) / 1000);
+                playNoteSound(note.midi, note.velocity, previewDurSec, audioContextRef.current.currentTime);
             }
         }
     };
 
     const handleBpmMouseDown = (e: React.MouseEvent, index?: number) => {
-        if (editingTempoIndex !== null) return;
         e.stopPropagation();
+        if (editingTempoIndex !== null) {
+            if (index === undefined) {
+                setEditingTempoIndex(null);
+            }
+            return;
+        }
         handleMouseDownShared(() => {
             if (index !== undefined) {
-                setDragInfo({ type: 'tempo', tempoIndex: index, initialBpm: editorState?.tempos[index].bpm, startX: e.clientX, startY: e.clientY });
+                const targetTempo = sortedTempos[index];
+                if (!targetTempo) return;
+                hasDraggedTempoRef.current = false;
+                tempoDragPushedHistoryRef.current = false;
+                setDragInfo({ type: 'tempo', tempoIndex: index, initialBpm: targetTempo.bpm, startX: e.clientX, startY: e.clientY });
             } else if (gridContainerRef.current) {
                 const scrollContainer = gridContainerRef.current;
                 const containerRect = scrollContainer.getBoundingClientRect();
+                const safeHeight = Math.max(1, totalHeight);
+                let tick: number;
+                let bpm: number;
                 if (isVertical) {
                     const x = (e.clientX - containerRect.left) / zoomScale + scrollContainer.scrollLeft;
                     const y = (e.clientY - containerRect.top) / zoomScale + scrollContainer.scrollTop;
-                    const tick = snapTick(Math.max(0, pxToTick(totalWidth - y)));
-                    const bpm = Math.round(Math.max(20, Math.min(500, 20 + (x / totalHeight) * 480)));
-                    setEditorState(prev => {
-                        if (!prev) return prev;
-                        return { ...prev, tempos: [...prev.tempos, { ticks: tick, bpm }].sort((a, b) => a.ticks - b.ticks) };
-                    });
+                    tick = Math.max(0, snapTick(Math.max(0, pxToTick(totalWidth - y))));
+                    bpm = Math.round(clampBpm(MIN_BPM + (x / safeHeight) * BPM_RANGE));
                 } else {
                     const x = (e.clientX - containerRect.left) / zoomScale + scrollContainer.scrollLeft;
                     const y = (e.clientY - containerRect.top) / zoomScale + scrollContainer.scrollTop - RULER_HEIGHT;
-                    const tick = snapTick(Math.max(0, pxToTick(x)));
-                    const bpm = Math.round(Math.max(20, Math.min(500, 500 - (y / totalHeight) * 480)));
-                    setEditorState(prev => {
-                        if (!prev) return prev;
-                        return { ...prev, tempos: [...prev.tempos, { ticks: tick, bpm }].sort((a, b) => a.ticks - b.ticks) };
-                    });
+                    tick = Math.max(0, snapTick(Math.max(0, pxToTick(x))));
+                    bpm = Math.round(clampBpm(MAX_BPM - (y / safeHeight) * BPM_RANGE));
                 }
+                setEditorState(prev => {
+                    if (!prev) return prev;
+                    const nextTempos = normalizeTempos(prev.tempos);
+                    const existingIdx = nextTempos.findIndex(t => t.ticks === tick);
+                    if (existingIdx !== -1) {
+                        nextTempos[existingIdx] = { ...nextTempos[existingIdx], bpm };
+                    } else {
+                        nextTempos.push({ ticks: tick, bpm });
+                    }
+                    return { ...prev, tempos: normalizeTempos(nextTempos) };
+                });
             }
         });
     };
@@ -1573,27 +1649,25 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                         })
                     }), true);
                 } else if (dragInfo.type === 'tempo' && dragInfo.tempoIndex !== undefined) {
-                    if (isVertical) {
-                        const dx = (e.clientX - dragInfo.startX) / zoomScale;
-                        const bpmDelta = (dx / totalHeight) * 480;
-                        setEditorState(prev => {
-                            const newTempos = [...prev.tempos];
-                            const rawNewBpm = Math.max(20, Math.min(500, dragInfo.initialBpm! + bpmDelta));
-                            const newBpm = Math.round(rawNewBpm * 4) / 4;
-                            newTempos[dragInfo.tempoIndex!].bpm = newBpm;
-                            return { ...prev, tempos: newTempos };
-                        }, true);
-                    } else {
-                        const dy = (e.clientY - dragInfo.startY) / zoomScale;
-                        const bpmDelta = (dy / totalHeight) * 480;
-                        setEditorState(prev => {
-                            const newTempos = [...prev.tempos];
-                            const rawNewBpm = Math.max(20, Math.min(500, dragInfo.initialBpm! - bpmDelta));
-                            const newBpm = Math.round(rawNewBpm * 4) / 4;
-                            newTempos[dragInfo.tempoIndex!].bpm = newBpm;
-                            return { ...prev, tempos: newTempos };
-                        }, true);
+                    const dx = (e.clientX - dragInfo.startX) / zoomScale;
+                    const dy = (e.clientY - dragInfo.startY) / zoomScale;
+                    if (Math.hypot(dx, dy) > 3) {
+                        hasDraggedTempoRef.current = true;
                     }
+                    const safeHeight = Math.max(1, totalHeight);
+                    const bpmDelta = isVertical ? (dx / safeHeight) * BPM_RANGE : -(dy / safeHeight) * BPM_RANGE;
+                    const newBpm = roundQuarterBpm((dragInfo.initialBpm ?? 120) + bpmDelta);
+                    const shouldOverwrite = tempoDragPushedHistoryRef.current;
+                    tempoDragPushedHistoryRef.current = true;
+
+                    setEditorState(prev => {
+                        if (!prev) return prev;
+                        const normalized = normalizeTempos(prev.tempos);
+                        const idx = dragInfo.tempoIndex!;
+                        if (!normalized[idx]) return prev;
+                        const nextTempos = normalized.map((t, i) => (i === idx ? { ...t, bpm: newBpm } : t));
+                        return { ...prev, tempos: nextTempos };
+                    }, shouldOverwrite);
                 } else if (dragInfo.type === 'velocity' && dragInfo.noteId) {
                     if (isVertical) {
                         const dx = (e.clientX - dragInfo.startX) / zoomScale;
@@ -1729,7 +1803,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             window.removeEventListener('mousemove', handleMouseMove);
             window.removeEventListener('mouseup', handleMouseUp);
         };
-    }, [dragInfo, selectionBox, snapTick, pxToTick, effectiveRowHeight, backingTrackOffset, backingTrackUrl, cursorTick, ticksToMs, setEditorState, editorState]);
+    }, [dragInfo, selectionBox, snapTick, pxToTick, effectiveRowHeight, backingTrackOffset, backingTrackUrl, backingType, userAudioSyncOffset, cursorTick, ticksToMs, setEditorState, editorState, isVertical, totalHeight, totalWidth, zoomScale, keysConfig]);
 
     const handleRulerInteraction = (e: React.MouseEvent | React.TouchEvent<HTMLDivElement>) => {
         const rulerEl = e.currentTarget as HTMLDivElement;
@@ -1772,19 +1846,28 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     const handleExport = () => {
         if (!editorState) return;
         const midi = new Midi();
-        editorState.tempos.forEach((t) => midi.header.tempos.push({ ticks: t.ticks, bpm: t.bpm }));
+        const exportTempos = normalizeTempos(editorState.tempos);
+        exportTempos.forEach((t) => midi.header.tempos.push({ ticks: Math.max(0, Math.round(t.ticks)), bpm: clampBpm(t.bpm) }));
         editorState.signatureEvents.forEach(e => {
-            if (e.timeSignature) midi.header.timeSignatures.push({ ticks: e.ticks, timeSignature: e.timeSignature as [number, number] });
+            const eventTick = Math.max(0, Math.round(e.ticks));
+            if (e.timeSignature) midi.header.timeSignatures.push({ ticks: eventTick, timeSignature: e.timeSignature as [number, number] });
             if (e.keySignature) {
                 const { key, scale } = midiKeyOf(e.keySignature);
-                midi.header.keySignatures.push({ ticks: e.ticks, key, scale });
+                midi.header.keySignatures.push({ ticks: eventTick, key, scale });
             }
         });
+        midi.header.update();
+
         const rightTrack = midi.addTrack(); rightTrack.name = "Right Hand";
         const leftTrack = midi.addTrack(); leftTrack.name = "Left Hand";
         editorState.notes.forEach(note => {
             const track = note.hand === 'right' ? rightTrack : leftTrack;
-            track.addNote({ midi: note.midi, ticks: note.ticks, durationTicks: note.durationTicks, velocity: note.velocity });
+            track.addNote({
+                midi: note.midi,
+                ticks: Math.max(0, Math.round(note.ticks)),
+                durationTicks: Math.max(1, Math.round(note.durationTicks)),
+                velocity: note.velocity
+            });
         });
 
         const rawArray = midi.toArray();
@@ -1854,25 +1937,28 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     }, [editorState, getCurrentBarStartTick]);
 
     const getBpmAtTick = useCallback((tick: number) => {
-        const precedingTempo = [...(editorState?.tempos || [])].reverse().find(t => t.ticks <= tick);
+        const precedingTempo = [...sortedTempos].reverse().find(t => t.ticks <= tick);
         return precedingTempo ? precedingTempo.bpm : 120;
-    }, [editorState]);
+    }, [sortedTempos]);
+
+    const snappedCursorTick = Math.max(0, snapTick(cursorTick));
 
     const handleAddTempoPoint = useCallback(() => {
-        if (editorState?.tempos.some(t => t.ticks === cursorTick)) return;
-        const bpmAtCursor = getBpmAtTick(cursorTick);
+        const targetTick = Math.max(0, snapTick(cursorTick));
+        if (sortedTempos.some(t => t.ticks === targetTick)) return;
+        const bpmAtCursor = getBpmAtTick(targetTick);
         setEditorState(prev => ({
             ...prev,
-            tempos: [...prev.tempos, { ticks: snapTick(cursorTick), bpm: Math.max(20, bpmAtCursor) }].sort((a, b) => a.ticks - b.ticks)
+            tempos: normalizeTempos([...prev.tempos, { ticks: targetTick, bpm: clampBpm(bpmAtCursor) }])
         }));
-    }, [cursorTick, editorState, setEditorState, getBpmAtTick, snapTick]);
+    }, [cursorTick, sortedTempos, setEditorState, getBpmAtTick, snapTick]);
 
     const nearestTempoPoint = useMemo(() => {
-        if (!showBpmAutomation || !editorState) return null;
+        if (!showBpmAutomation) return null;
         let closestPoint: EditorTempo | null = null;
         let minDistance = Infinity;
 
-        editorState.tempos.forEach(t => {
+        sortedTempos.forEach(t => {
             const distance = Math.abs(tickToPx(t.ticks) - tickToPx(cursorTick));
             if (distance < minDistance) {
                 minDistance = distance;
@@ -1881,24 +1967,30 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
         });
         if (minDistance < 8) return closestPoint;
         return null;
-    }, [cursorTick, editorState, showBpmAutomation, tickToPx]);
+    }, [cursorTick, sortedTempos, showBpmAutomation, tickToPx]);
 
     const handleDeleteTempoPoint = useCallback(() => {
         if (!nearestTempoPoint || nearestTempoPoint.ticks === 0) return;
         setEditorState(prev => ({
             ...prev,
-            tempos: prev.tempos.filter(t => t.ticks !== nearestTempoPoint.ticks)
+            tempos: normalizeTempos(prev.tempos.filter(t => t.ticks !== nearestTempoPoint.ticks))
         }));
+        setEditingTempoIndex(null);
     }, [nearestTempoPoint, setEditorState]);
 
     const handleTempoLabelSubmit = useCallback((index: number, value: string) => {
-        const newBpm = Math.max(20, Math.min(500, parseFloat(value) || 120));
+        const parsed = parseFloat(value);
+        if (!Number.isFinite(parsed)) {
+            setEditingTempoIndex(null);
+            return;
+        }
+        const newBpm = roundQuarterBpm(parsed);
         setEditorState(prev => {
-            const newTempos = [...prev.tempos];
-            if (newTempos[index]) {
-                newTempos[index].bpm = Math.round(newBpm * 4) / 4;
-            }
-            return { ...prev, tempos: newTempos };
+            if (!prev) return prev;
+            const normalized = normalizeTempos(prev.tempos);
+            if (!normalized[index]) return prev;
+            const nextTempos = normalized.map((t, i) => (i === index ? { ...t, bpm: newBpm } : t));
+            return { ...prev, tempos: nextTempos };
         });
         setEditingTempoIndex(null);
     }, [setEditorState]);
@@ -1944,21 +2036,26 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
     if (!editorState) {
         return <div className="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center text-white">Loading Editor...</div>;
     }
-    const { notes, tempos, signatureEvents } = editorState;
+    const { notes } = editorState;
+    const tempos = sortedTempos;
 
     const renderBpmInput = () => {
         if (editingTempoIndex === null) return null;
         const tempo = tempos[editingTempoIndex];
         if (!tempo) return null;
 
-        const x = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
-        const y = isVertical ? totalWidth - tickToPx(tempo.ticks) : totalHeight - ((tempo.bpm - 20) / 480 * totalHeight);
+        const clamped = clampBpm(tempo.bpm);
+        const x = isVertical ? ((clamped - MIN_BPM) / BPM_RANGE) * totalHeight : tickToPx(tempo.ticks);
+        const y = isVertical ? totalWidth - tickToPx(tempo.ticks) : totalHeight - (((clamped - MIN_BPM) / BPM_RANGE) * totalHeight);
 
-        // Positioning transform
+        // Positioning transform (flip downward near the top edge so high BPMs are not clipped)
         const isFirstTick = tempo.ticks === 0;
+        const isNearTop = !isVertical && y < 60;
         const transformStyle = isVertical
             ? (x > totalHeight - 110 ? 'translate(-105%, -50%)' : 'translate(10px, -50%)')
-            : (isFirstTick ? 'translate(10%, -120%)' : 'translate(-50%, -120%)');
+            : isNearTop
+                ? (isFirstTick ? 'translate(10%, 20%)' : 'translate(-50%, 20%)')
+                : (isFirstTick ? 'translate(10%, -120%)' : 'translate(-50%, -120%)');
 
         return (
             <div
@@ -1971,10 +2068,12 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                 onMouseDown={e => e.stopPropagation()}
             >
                 <input
+                    key={`bpm-input-${editingTempoIndex}-${tempo.ticks}`}
                     autoFocus
                     type="number"
-                    min="20"
-                    max="500"
+                    min={MIN_BPM}
+                    max={MAX_BPM}
+                    step="0.25"
                     className="bg-slate-800 text-amber-400 px-2 py-1 text-sm font-mono w-20 outline-none rounded border border-slate-700 focus:border-amber-500"
                     defaultValue={tempo.bpm}
                     onKeyDown={(e) => {
@@ -2378,25 +2477,51 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                 <stop offset="100%" stopColor="rgba(251, 191, 36, 0.0)" />
                                             </linearGradient>
                                         </defs>
-                                        {isVertical ? (
-                                            <>
-                                                <path d={`M ${tempos.map(t => `${((t.bpm - 20) / 480) * totalHeight},${totalWidth - tickToPx(t.ticks)}`).join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
-                                                <path d={`M 0,${totalWidth - tickToPx(tempos[0].ticks)} L ${tempos.map(t => `${((t.bpm - 20) / 480) * totalHeight},${totalWidth - tickToPx(t.ticks)}`).join(' L ')} L 0,${totalWidth - tickToPx(tempos[tempos.length - 1].ticks)} Z`} fill="url(#bpmGradient)" />
-                                            </>
-                                        ) : (
-                                            <>
-                                                <path d={`M ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
-                                                <path d={`M ${tickToPx(tempos[0].ticks)},${totalHeight} L ${tempos.map(t => `${tickToPx(t.ticks)},${totalHeight - ((t.bpm - 20) / 480 * totalHeight)}`).join(' L ')} L ${tickToPx(tempos[tempos.length - 1].ticks)},${totalHeight} Z`} fill="url(#bpmGradient)" />
-                                            </>
-                                        )}
+                                        {(() => {
+                                            if (tempos.length === 0) return null;
+                                            if (isVertical) {
+                                                const pts: string[] = [];
+                                                tempos.forEach((t, i) => {
+                                                    const x = ((clampBpm(t.bpm) - MIN_BPM) / BPM_RANGE) * totalHeight;
+                                                    const y = totalWidth - tickToPx(t.ticks);
+                                                    const nextY = i < tempos.length - 1 ? totalWidth - tickToPx(tempos[i + 1].ticks) : 0;
+                                                    pts.push(`${x},${y}`);
+                                                    pts.push(`${x},${nextY}`);
+                                                });
+                                                const firstY = totalWidth - tickToPx(tempos[0].ticks);
+                                                return (
+                                                    <>
+                                                        <path d={`M ${pts.join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
+                                                        <path d={`M 0,${firstY} L ${pts.join(' L ')} L 0,0 Z`} fill="url(#bpmGradient)" />
+                                                    </>
+                                                );
+                                            } else {
+                                                const pts: string[] = [];
+                                                tempos.forEach((t, i) => {
+                                                    const x = tickToPx(t.ticks);
+                                                    const y = totalHeight - (((clampBpm(t.bpm) - MIN_BPM) / BPM_RANGE) * totalHeight);
+                                                    const nextX = i < tempos.length - 1 ? tickToPx(tempos[i + 1].ticks) : totalWidth;
+                                                    pts.push(`${x},${y}`);
+                                                    pts.push(`${nextX},${y}`);
+                                                });
+                                                const firstX = tickToPx(tempos[0].ticks);
+                                                return (
+                                                    <>
+                                                        <path d={`M ${pts.join(' L ')}`} stroke="#fbbf24" strokeWidth="2" fill="none" />
+                                                        <path d={`M ${firstX},${totalHeight} L ${pts.join(' L ')} L ${totalWidth},${totalHeight} Z`} fill="url(#bpmGradient)" />
+                                                    </>
+                                                );
+                                            }
+                                        })()}
 
                                         {tempos.map((tempo, i) => {
-                                            const x = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
-                                            const y = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - ((tempo.bpm - 20) / 480 * totalHeight));
-                                            const textX = isVertical ? Math.min(totalHeight - 35, x + 8) : (x < 40 ? x + 45 : x);
-                                            const textY = isVertical ? y + 3 : y - 12;
+                                            const clamped = clampBpm(tempo.bpm);
+                                            const x = isVertical ? ((clamped - MIN_BPM) / BPM_RANGE) * totalHeight : tickToPx(tempo.ticks);
+                                            const y = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - (((clamped - MIN_BPM) / BPM_RANGE) * totalHeight));
+                                            const textX = isVertical ? Math.min(totalHeight - 35, x + 8) : (x < 40 ? x + 12 : x);
+                                            const textY = isVertical ? y + 3 : (y < 20 ? y + 18 : y - 12);
                                             return (
-                                                <g key={`text-${i}`}>
+                                                <g key={`text-${tempo.ticks}`}>
                                                     <text
                                                         x={textX}
                                                         y={textY}
@@ -2404,6 +2529,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                         fontSize="10"
                                                         textAnchor={isVertical ? "start" : (x < 40 ? "start" : "middle")}
                                                         className="cursor-pointer font-black"
+                                                        onMouseDown={(e) => e.stopPropagation()}
                                                         onClick={(e) => { e.stopPropagation(); setEditingTempoIndex(i); }}
                                                     >
                                                         {tempo.bpm.toFixed(2)}
@@ -2416,13 +2542,21 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                     {renderBpmInput()}
 
                                     {tempos.map((tempo, i) => {
-                                        const left = isVertical ? ((tempo.bpm - 20) / 480) * totalHeight : tickToPx(tempo.ticks);
-                                        const top = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - ((tempo.bpm - 20) / 480 * totalHeight));
+                                        const clamped = clampBpm(tempo.bpm);
+                                        const left = isVertical ? ((clamped - MIN_BPM) / BPM_RANGE) * totalHeight : tickToPx(tempo.ticks);
+                                        const top = isVertical ? (totalWidth - tickToPx(tempo.ticks)) : (totalHeight - (((clamped - MIN_BPM) / BPM_RANGE) * totalHeight));
                                         return (
-                                            <div key={i} className="absolute w-3 h-3 bg-amber-400 rounded-full border-2 border-black cursor-pointer transform -translate-x-1/2 -translate-y-1/2 z-20 hover:scale-150 transition-transform"
+                                            <div key={tempo.ticks} className="absolute w-3 h-3 bg-amber-400 rounded-full border-2 border-black cursor-pointer transform -translate-x-1/2 -translate-y-1/2 z-20 hover:scale-150 transition-transform"
                                                 style={{ left, top }}
                                                 onMouseDown={(e) => handleBpmMouseDown(e, i)}
-                                                onClick={(e) => { e.stopPropagation(); setEditingTempoIndex(i); }}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    if (hasDraggedTempoRef.current) {
+                                                        hasDraggedTempoRef.current = false;
+                                                        return;
+                                                    }
+                                                    setEditingTempoIndex(i);
+                                                }}
                                             />
                                         );
                                     })}
@@ -2442,7 +2576,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                 <div className="w-3.5 h-3.5 bg-amber-400 rotate-45 transform" />
                                                 <button
                                                     onMouseDown={(e) => { e.stopPropagation(); handleAddTempoPoint(); }}
-                                                    disabled={tempos.some(t => t.ticks === cursorTick)}
+                                                    disabled={tempos.some(t => t.ticks === snappedCursorTick)}
                                                     className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-green-500"
                                                     title="Add tempo point at cursor"
                                                 >
@@ -2465,7 +2599,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                 <div className="w-4 h-4 bg-amber-400 rotate-45 transform" />
                                                 <button
                                                     onMouseDown={(e) => { e.stopPropagation(); handleAddTempoPoint(); }}
-                                                    disabled={tempos.some(t => t.ticks === cursorTick)}
+                                                    disabled={tempos.some(t => t.ticks === snappedCursorTick)}
                                                     className="w-5 h-5 rounded-full bg-slate-700 text-white font-black text-lg flex items-center justify-center leading-none disabled:opacity-30 disabled:cursor-not-allowed hover:bg-green-500"
                                                     title="Add tempo point at cursor"
                                                 >
