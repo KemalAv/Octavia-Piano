@@ -97,11 +97,11 @@ export const LoopCountdownOverlay: React.FC<LoopCountdownOverlayProps> = ({
         if (isEnding) {
           timeTextRef.current.innerText = "GO!";
           timeTextRef.current.className =
-            "text-xl font-black text-emerald-300 animate-pulse tracking-wider drop-shadow-[0_0_12px_rgba(52,211,153,0.9)]";
+            "text-xl font-black text-emerald-300 animate-pulse tracking-wider drop-shadow-md";
         } else {
           timeTextRef.current.innerText = `${(remainingMs / 1000).toFixed(2)}s`;
           timeTextRef.current.className =
-            "text-base font-black text-cyan-200 font-mono tracking-tight tabular-nums drop-shadow-[0_0_8px_rgba(34,211,238,0.7)]";
+            "text-base font-black text-cyan-200 font-mono tracking-tight tabular-nums drop-shadow-md";
         }
       }
 
@@ -179,8 +179,8 @@ export const LoopCountdownOverlay: React.FC<LoopCountdownOverlayProps> = ({
         <div
           className={`relative flex items-center gap-4 px-6 py-3 rounded-2xl border backdrop-blur-md shadow-2xl transition-all duration-150 ${
             isEndingState
-              ? "bg-emerald-950/90 border-emerald-400 shadow-[0_0_35px_rgba(52,211,153,0.6)] scale-105"
-              : "bg-slate-900/90 border-cyan-500/40 shadow-[0_0_25px_rgba(6,182,212,0.35)]"
+              ? "bg-emerald-950/90 border-emerald-400 shadow-md scale-105"
+              : "bg-slate-900/90 border-cyan-500/40 shadow-md"
           }`}
         >
           {/* Progress Ring with Seconds and Milliseconds Number */}
@@ -212,7 +212,7 @@ export const LoopCountdownOverlay: React.FC<LoopCountdownOverlayProps> = ({
             <div className="absolute inset-0 flex flex-col items-center justify-center font-mono select-none">
               <span
                 ref={timeTextRef}
-                className="text-base font-black text-cyan-200 font-mono tracking-tight tabular-nums drop-shadow-[0_0_8px_rgba(34,211,238,0.7)]"
+                className="text-base font-black text-cyan-200 font-mono tracking-tight tabular-nums drop-shadow-md"
               >
                 0.00s
               </span>
@@ -288,8 +288,8 @@ export const LoopCountdownOverlay: React.FC<LoopCountdownOverlayProps> = ({
       <div
         className={`relative flex items-center gap-4 px-6 py-3 rounded-2xl border backdrop-blur-md shadow-2xl transition-all duration-200 ${
           isEnding
-            ? "bg-cyan-950/90 border-cyan-400 shadow-[0_0_35px_rgba(34,211,238,0.6)] scale-105"
-            : "bg-slate-900/90 border-cyan-500/40 shadow-[0_0_25px_rgba(6,182,212,0.35)]"
+            ? "bg-cyan-950/90 border-cyan-400 shadow-md scale-105"
+            : "bg-slate-900/90 border-cyan-500/40 shadow-md"
         }`}
       >
         <div className="relative flex items-center justify-center w-16 h-16 shrink-0">

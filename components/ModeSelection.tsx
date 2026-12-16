@@ -308,7 +308,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                             onClick={() => handleModeSelect('practice_lenient')}
                             className={`p-5 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
                                 selectedMode === 'practice_lenient'
-                                    ? 'bg-gradient-to-b from-emerald-950/60 to-slate-900/90 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.3)] scale-[1.02]'
+                                    ? 'bg-gradient-to-b from-emerald-950/60 to-slate-900/90 border-emerald-400 shadow-md scale-[1.02]'
                                     : 'bg-slate-900/60 border-slate-700/80 hover:border-slate-600'
                             }`}
                         >
@@ -345,7 +345,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                             onClick={() => handleModeSelect('practice_strict')}
                             className={`p-5 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
                                 selectedMode === 'practice_strict'
-                                    ? 'bg-gradient-to-b from-rose-950/60 to-slate-900/90 border-rose-400 shadow-[0_0_20px_rgba(244,63,94,0.3)] scale-[1.02]'
+                                    ? 'bg-gradient-to-b from-rose-950/60 to-slate-900/90 border-rose-400 shadow-md scale-[1.02]'
                                     : 'bg-slate-900/60 border-slate-700/80 hover:border-slate-600'
                             }`}
                         >
@@ -389,7 +389,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                 isAudioInputEnabled 
                                     ? 'opacity-50 cursor-not-allowed bg-slate-900/40 border-slate-800'
                                     : selectedMode === 'retical'
-                                        ? 'bg-gradient-to-b from-amber-950/60 to-slate-900/90 border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.3)] scale-[1.02]'
+                                        ? 'bg-gradient-to-b from-amber-950/60 to-slate-900/90 border-amber-400 shadow-md scale-[1.02]'
                                         : 'bg-slate-900/60 border-slate-700/80 hover:border-slate-600'
                             }`}
                         >
@@ -434,7 +434,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                             onClick={() => handleModeSelect('autoplay')}
                             className={`p-5 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
                                 selectedMode === 'autoplay'
-                                    ? 'bg-gradient-to-b from-sky-950/60 to-slate-900/90 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.3)] scale-[1.02]'
+                                    ? 'bg-gradient-to-b from-sky-950/60 to-slate-900/90 border-sky-400 shadow-md scale-[1.02]'
                                     : 'bg-slate-900/60 border-slate-700/80 hover:border-slate-600'
                             }`}
                         >
@@ -514,7 +514,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                                     onClick={() => onPlaybackTempoMultiplierChange(rate)}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
                                                         Math.abs(initialPlaybackTempoMultiplier - rate) < 0.001
-                                                            ? 'bg-amber-500 text-slate-950 font-extrabold shadow-lg shadow-amber-500/20 ring-2 ring-amber-300'
+                                                            ? 'bg-amber-500 text-slate-950 font-extrabold shadow-lg ring-2 ring-amber-300'
                                                             : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                                                     }`}
                                                 >
@@ -615,7 +615,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                     <button
                                         type="button"
                                         onClick={() => onOpenSettings("view-mode")}
-                                        className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black text-xs md:text-sm shadow-md shadow-cyan-500/20 transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                                        className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black text-xs md:text-sm shadow-md transition-all hover:scale-[1.01] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                                     >
                                         <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -647,7 +647,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                                 onClick={() => setPracticeHand(hand)}
                                                 className={`py-2 px-3 text-xs rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 ${
                                                     practiceHand === hand
-                                                        ? 'bg-cyan-600 text-white shadow-md shadow-cyan-500/20'
+                                                        ? 'bg-cyan-600 text-white shadow-md'
                                                         : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                                                 }`}
                                             >
@@ -997,7 +997,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                     {/* Start Button */}
                     <button
                         onClick={handleStart}
-                        className="bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 text-white font-black py-3.5 px-8 md:px-12 rounded-2xl shadow-[0_0_25px_rgba(6,182,212,0.5)] transition-all hover:scale-105 active:scale-95 text-base md:text-lg flex items-center gap-3"
+                        className="bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 text-white font-black py-3.5 px-8 md:px-12 rounded-2xl shadow-md transition-all hover:scale-105 active:scale-95 text-base md:text-lg flex items-center gap-3"
                     >
                         <span>{t.startGameAction}</span>
                         <svg className="w-5 h-5 fill-current" viewBox="0 0 20 20">

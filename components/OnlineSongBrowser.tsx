@@ -93,6 +93,19 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
 
   // NEW: State for performance summary modal
   const [selectedPerformanceSummary, setSelectedPerformanceSummary] = useState<PerformanceSummary | null>(null);
+  const [expandedDescriptions, setExpandedDescriptions] = useState<Set<string>>(() => new Set());
+
+  const toggleDescription = (songId: string) => {
+    setExpandedDescriptions(prev => {
+      const next = new Set(prev);
+      if (next.has(songId)) {
+        next.delete(songId);
+      } else {
+        next.add(songId);
+      }
+      return next;
+    });
+  };
 
   // Fix: The 'isEditModalOpen' variable was used before its declaration.
   // Moved the 'Edit State' block before the useEffect hook that uses it.
@@ -102,6 +115,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
   const [editTitle, setEditTitle] = useState('');
   const [editArtist, setEditArtist] = useState('');
   const [editArranger, setEditArranger] = useState('');
+  const [editDifficultyName, setEditDifficultyName] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editMidiLink, setEditMidiLink] = useState('');
   const [editMidiOffset, setEditMidiOffset] = useState('');
@@ -139,6 +153,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadArtist, setUploadArtist] = useState('');
   const [uploadArranger, setUploadArranger] = useState('');
+  const [uploadDifficultyName, setUploadDifficultyName] = useState('');
   const [uploadDescription, setUploadDescription] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadMidiLink, setUploadMidiLink] = useState('');
@@ -487,12 +502,16 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
       setUploadMessage({ type: 'error', text: 'Arranger cannot exceed 25 characters.' });
       return;
     }
-    if (uploadDescription.length > 100) {
-      setUploadMessage({ type: 'error', text: 'Description cannot exceed 100 characters.' });
+    if (uploadDifficultyName.length > 30) {
+      setUploadMessage({ type: 'error', text: 'Difficulty Name cannot exceed 30 characters.' });
       return;
     }
-    if (uploadMidiLink.length > 300) {
-      setUploadMessage({ type: 'error', text: 'MIDI Link cannot exceed 300 characters.' });
+    if (uploadDescription.length > 300) {
+      setUploadMessage({ type: 'error', text: 'Description cannot exceed 300 characters.' });
+      return;
+    }
+    if (uploadMidiLink.length > 100) {
+      setUploadMessage({ type: 'error', text: 'MP3 Link cannot exceed 100 characters.' });
       return;
     }
 
@@ -539,9 +558,11 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
 
       if (uploadError) throw uploadError;
 
-      // Check if instrument_mode column exists in songs table
-      const { data: testSongData, error: testSongError } = await supabase.from('songs').select('instrument_mode').limit(1);
+      // Check if optional schema columns exist in songs table
+      const { error: testSongError } = await supabase.from('songs').select('instrument_mode').limit(1);
       const hasSongInstrumentMode = !testSongError || testSongError.code !== '42703';
+      const { error: testDiffNameError } = await supabase.from('songs').select('difficulty_name').limit(1);
+      const hasDifficultyName = !testDiffNameError || testDiffNameError.code !== '42703';
 
       const songData: any = {
         title: uploadTitle,
@@ -565,6 +586,9 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
       if (hasSongInstrumentMode) {
         songData.instrument_mode = instrumentMode;
       }
+      if (hasDifficultyName) {
+        songData.difficulty_name = uploadDifficultyName.trim() || null;
+      }
 
       const { error: dbError } = await supabase
         .from('songs')
@@ -577,6 +601,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
       setUploadTitle('');
       setUploadArtist('');
       setUploadArranger('');
+      setUploadDifficultyName('');
       setUploadDescription('');
       setUploadMidiLink('');
       setUploadMidiOffset('');
@@ -604,6 +629,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
     setEditTitle(song.title);
     setEditArtist(song.artist);
     setEditArranger(song.arranger || '');
+    setEditDifficultyName(song.difficulty_name || '');
     setEditDescription(song.description || '');
     setEditMidiLink(song.midi_link || '');
     setEditMidiOffset(song.midi_offset?.toString() ?? '');
@@ -627,17 +653,20 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
     // ... rest of validation ...
     if (editArtist.length > 25) { setEditMessage({ type: 'error', text: 'Artist cannot exceed 25 characters.' }); return; }
     if (editArranger.length > 25) { setEditMessage({ type: 'error', text: 'Arranger cannot exceed 25 characters.' }); return; }
-    if (editDescription.length > 100) { setEditMessage({ type: 'error', text: 'Description cannot exceed 100 characters.' }); return; }
-    if (editMidiLink.length > 300) { setEditMessage({ type: 'error', text: 'MIDI Link cannot exceed 300 characters.' }); return; }
+    if (editDifficultyName.length > 30) { setEditMessage({ type: 'error', text: 'Difficulty Name cannot exceed 30 characters.' }); return; }
+    if (editDescription.length > 300) { setEditMessage({ type: 'error', text: 'Description cannot exceed 300 characters.' }); return; }
+    if (editMidiLink.length > 100) { setEditMessage({ type: 'error', text: 'MP3 Link cannot exceed 100 characters.' }); return; }
 
     setIsEditing(true);
     setEditMessage(null);
     setDeleteError(null);
 
     try {
-      // Check if instrument_mode column exists in songs table
-      const { data: testSongData, error: testSongError } = await supabase.from('songs').select('instrument_mode').limit(1);
+      // Check if optional schema columns exist in songs table
+      const { error: testSongError } = await supabase.from('songs').select('instrument_mode').limit(1);
       const hasSongInstrumentMode = !testSongError || testSongError.code !== '42703';
+      const { error: testDiffNameError } = await supabase.from('songs').select('difficulty_name').limit(1);
+      const hasDifficultyName = !testDiffNameError || testDiffNameError.code !== '42703';
 
       let updateData: any = {
         title: editTitle,
@@ -652,6 +681,9 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
 
       if (hasSongInstrumentMode) {
         updateData.instrument_mode = instrumentMode;
+      }
+      if (hasDifficultyName) {
+        updateData.difficulty_name = editDifficultyName.trim() || null;
       }
 
       // If file is being replaced
@@ -918,7 +950,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
 
         <button
           onClick={handleUploadClick}
-          className="w-full sm:w-auto bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold py-2.5 px-5 rounded-xl shadow-lg shadow-cyan-500/20 whitespace-nowrap text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+          className="w-full sm:w-auto bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold py-2.5 px-5 rounded-xl shadow-lg whitespace-nowrap text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
@@ -1093,7 +1125,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
             return (
               <div
                 key={song.id}
-                className="bg-slate-900/80 hover:bg-slate-900 p-4 rounded-2xl border border-slate-800 hover:border-cyan-500/50 shadow-md hover:shadow-[0_0_20px_rgba(6,182,212,0.15)] transition-all flex flex-col justify-between group"
+                className="bg-slate-900/80 hover:bg-slate-900 p-4 rounded-2xl border border-slate-800 hover:border-cyan-500/50 shadow-md hover:shadow-lg transition-all flex flex-col justify-between group"
               >
                 <div>
                   {/* Title & Badges */}
@@ -1139,11 +1171,31 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     )}
                   </div>
 
-                  {/* Description if present */}
+                  {/* Description if present (hidden by default, click More to show full) */}
                   {song.description && (
-                    <p className="text-[11px] text-slate-400 italic bg-slate-950/40 p-2 rounded-lg border-l-2 border-cyan-500/50 mb-2 line-clamp-2">
-                      {song.description}
-                    </p>
+                    <div className="mb-2">
+                      {expandedDescriptions.has(song.id) ? (
+                        <div className="text-[11px] text-slate-300 italic bg-slate-950/40 p-2 rounded-lg border-l-2 border-cyan-500/50">
+                          <p className="whitespace-pre-wrap break-words">{song.description}</p>
+                          <button
+                            type="button"
+                            onClick={() => toggleDescription(song.id)}
+                            className="mt-1 text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 transition-colors"
+                          >
+                            {t.hideDescription}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleDescription(song.id)}
+                          className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 bg-slate-950/40 hover:bg-slate-800/70 px-2 py-1 rounded-lg border border-cyan-500/20 transition-colors inline-flex items-center gap-1"
+                        >
+                          <span>{t.showMoreDesc}</span>
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {/* Difficulty & Personal Best */}
@@ -1175,9 +1227,9 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     </button>
                   </div>
 
-                  {/* Difficulty Analysis Bar */}
-                  {(song.difficulty_level != null && song.performance_score != null) && (
-                    <div className="mb-2">
+                  {/* Difficulty Analysis Bar & Difficulty Name */}
+                  {(song.difficulty_level != null && song.performance_score != null) ? (
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
                       <DifficultyAnalysis
                         analysisResult={{
                           difficultyLevel: song.difficulty_level,
@@ -1204,9 +1256,27 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                           }
                         }}
                         isInteractive={false}
+                        appLanguage={appLanguage}
                       />
+                      {song.difficulty_name && (
+                        <span
+                          className="px-2 py-0.5 rounded-md text-xs font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 truncate max-w-[180px]"
+                          title={song.difficulty_name}
+                        >
+                          {song.difficulty_name}
+                        </span>
+                      )}
                     </div>
-                  )}
+                  ) : song.difficulty_name ? (
+                    <div className="mb-2">
+                      <span
+                        className="inline-block px-2 py-0.5 rounded-md text-xs font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 truncate max-w-[180px]"
+                        title={song.difficulty_name}
+                      >
+                        {song.difficulty_name}
+                      </span>
+                    </div>
+                  ) : null}
 
                   {song.uploader_id && (
                     <p className="text-[10px] text-slate-500">
@@ -1301,7 +1371,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
 
                     <button
                       onClick={() => handlePlaySong(song)}
-                      className="text-xs md:text-sm font-bold bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white px-4 py-1.5 rounded-xl shadow-md shadow-cyan-500/20 hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5"
+                      className="text-xs md:text-sm font-bold bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white px-4 py-1.5 rounded-xl shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5"
                     >
                       <span>{t.selectSongBtn}</span>
                       <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
@@ -1436,16 +1506,30 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                   </div>
                 </div>
                 <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.difficultyNameLabel}</label>
+                  <input
+                    type="text"
+                    value={uploadDifficultyName}
+                    onChange={e => setUploadDifficultyName(e.target.value)}
+                    placeholder={t.difficultyNamePlaceholder}
+                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500"
+                    maxLength={30}
+                  />
+                  <div className={`text-xs text-right mt-1 ${uploadDifficultyName.length > 30 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {uploadDifficultyName.length} / 30
+                  </div>
+                </div>
+                <div>
                   <label className="block text-sm font-medium text-slate-300 mb-1">{t.descOptional}</label>
                   <textarea
                     value={uploadDescription}
                     onChange={e => setUploadDescription(e.target.value)}
                     placeholder={t.descPlaceholder}
-                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-20 resize-none"
-                    maxLength={100}
+                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-24 resize-none"
+                    maxLength={300}
                   />
-                  <div className={`text-xs text-right mt-1 ${uploadDescription.length > 100 ? 'text-red-400' : 'text-slate-400'}`}>
-                    {uploadDescription.length} / 100
+                  <div className={`text-xs text-right mt-1 ${uploadDescription.length > 300 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {uploadDescription.length} / 300
                   </div>
                 </div>
                 <div>
@@ -1456,10 +1540,10 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     onChange={e => setUploadMidiLink(e.target.value)}
                     placeholder="Youtube/Source Link"
                     className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500"
-                    maxLength={300}
+                    maxLength={100}
                   />
-                  <div className={`text-xs text-right mt-1 ${uploadMidiLink.length > 300 ? 'text-red-400' : 'text-slate-400'}`}>
-                    {uploadMidiLink.length} / 300
+                  <div className={`text-xs text-right mt-1 ${uploadMidiLink.length > 100 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {uploadMidiLink.length} / 100
                   </div>
                 </div>
                 <div>
@@ -1518,7 +1602,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                 </button>
                 <button
                   type="submit"
-                  disabled={isUploading || !uploadTitle.trim() || uploadTitle.length > 50 || !uploadArtist.trim() || uploadArtist.length > 25 || uploadArranger.length > 25 || uploadDescription.length > 100 || uploadMidiLink.length > 300 || uploadMidiOffset.length > 7 || !uploadFile}
+                  disabled={isUploading || !uploadTitle.trim() || uploadTitle.length > 50 || !uploadArtist.trim() || uploadArtist.length > 25 || uploadArranger.length > 25 || uploadDifficultyName.length > 30 || uploadDescription.length > 300 || uploadMidiLink.length > 100 || uploadMidiOffset.length > 7 || !uploadFile}
                   className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg flex items-center disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isUploading ? t.uploadingBtn : t.uploadBtn}
@@ -1544,7 +1628,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
             <form onSubmit={handleUpdateSong} className="flex-grow flex flex-col min-h-0 mt-4">
               <div className="flex-grow overflow-y-auto custom-scrollbar -mr-4 pr-4 space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">MIDI Title</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.midiTitleLabel}</label>
                   <input
                     type="text"
                     required
@@ -1559,7 +1643,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Artist</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.artistLabel}</label>
                   <input
                     type="text"
                     required
@@ -1574,14 +1658,14 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Arrangement by (Optional)</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.arrangerOptional}</label>
                   <input
                     type="text"
                     value={editArranger}
                     onChange={e => setEditArranger(e.target.value)}
                     className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500"
                     disabled={isEditing}
-                    placeholder="Arranger's name or alias"
+                    placeholder={t.arrangerPlaceholder}
                     maxLength={25}
                   />
                   <div className={`text-xs text-right mt-1 ${editArranger.length > 25 ? 'text-red-400' : 'text-slate-400'}`}>
@@ -1589,21 +1673,36 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Description (Optional)</label>
-                  <textarea
-                    value={editDescription}
-                    onChange={e => setEditDescription(e.target.value)}
-                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-20 resize-none"
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.difficultyNameLabel}</label>
+                  <input
+                    type="text"
+                    value={editDifficultyName}
+                    onChange={e => setEditDifficultyName(e.target.value)}
+                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500"
                     disabled={isEditing}
-                    placeholder="A short description of the MIDI or arrangement."
-                    maxLength={100}
+                    placeholder={t.difficultyNamePlaceholder}
+                    maxLength={30}
                   />
-                  <div className={`text-xs text-right mt-1 ${editDescription.length > 100 ? 'text-red-400' : 'text-slate-400'}`}>
-                    {editDescription.length} / 100
+                  <div className={`text-xs text-right mt-1 ${editDifficultyName.length > 30 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {editDifficultyName.length} / 30
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">MP3 Link (Optional)</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.descOptional}</label>
+                  <textarea
+                    value={editDescription}
+                    onChange={e => setEditDescription(e.target.value)}
+                    className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-24 resize-none"
+                    disabled={isEditing}
+                    placeholder={t.descPlaceholder}
+                    maxLength={300}
+                  />
+                  <div className={`text-xs text-right mt-1 ${editDescription.length > 300 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {editDescription.length} / 300
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.mp3LinkOptional}</label>
                   <input
                     type="text"
                     value={editMidiLink}
@@ -1611,14 +1710,14 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500"
                     disabled={isEditing}
                     placeholder="Youtube/Source Link"
-                    maxLength={300}
+                    maxLength={100}
                   />
-                  <div className={`text-xs text-right mt-1 ${editMidiLink.length > 300 ? 'text-red-400' : 'text-slate-400'}`}>
-                    {editMidiLink.length} / 300
+                  <div className={`text-xs text-right mt-1 ${editMidiLink.length > 100 ? 'text-red-400' : 'text-slate-400'}`}>
+                    {editMidiLink.length} / 100
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">MP3 Offset (Optional)</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">{t.mp3OffsetOptional}</label>
                   <input
                     type="number"
                     value={editMidiOffset}
@@ -1632,7 +1731,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     {editMidiOffset.length} / 7
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-slate-300 mb-1">Background URL (Optional)</label>
+                    <label className="block text-sm font-medium text-slate-300 mb-1">{t.bgUrlOptional}</label>
                     <input
                       type="text"
                       value={editBackgroundUrl}
@@ -1673,7 +1772,7 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                 </button>
                 <button
                   type="submit"
-                  disabled={isEditing || !editTitle.trim() || editTitle.length > 50 || !editArtist.trim() || editArtist.length > 25 || editArranger.length > 25 || editDescription.length > 100 || editMidiLink.length > 300 || editMidiOffset.length > 7 || editBackgroundUrl.length > 300}
+                  disabled={isEditing || !editTitle.trim() || editTitle.length > 50 || !editArtist.trim() || editArtist.length > 25 || editArranger.length > 25 || editDifficultyName.length > 30 || editDescription.length > 300 || editMidiLink.length > 100 || editMidiOffset.length > 7 || editBackgroundUrl.length > 300}
                   className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg flex items-center disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isEditing ? t.savingBtn : t.saveChangesBtn}

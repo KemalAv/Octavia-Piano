@@ -2059,7 +2059,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
         return (
             <div
-                className="absolute z-[100] flex items-center gap-1 bg-slate-900 border border-amber-500 rounded-lg p-1 shadow-[0_0_15px_rgba(251,191,36,0.6)]"
+                className="absolute z-[100] flex items-center gap-1 bg-slate-900 border border-amber-500 rounded-lg p-1 shadow-md"
                 style={{
                     left: `${x}px`,
                     top: `${y}px`,
@@ -2118,7 +2118,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
             <div className="h-14 bg-slate-900 border-b border-white/10 flex items-center px-4 justify-between gap-2 shadow-xl z-50 flex-shrink-0">
                 <div className="flex items-center gap-2">
                     <h2 className="text-lg font-black text-cyan-400 mr-2 tracking-tighter italic hidden sm:block uppercase">Midi Editor</h2>
-                    <button onClick={togglePlay} className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${isPlaying ? 'bg-amber-500 scale-110' : 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-500/20 shadow-lg'}`}>
+                    <button onClick={togglePlay} className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${isPlaying ? 'bg-amber-500 scale-110' : 'bg-cyan-600 hover:bg-cyan-500 shadow-lg'}`}>
                         {isPlaying ? <svg className="w-4 h-4 fill-black" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z" /></svg> : <svg className="w-4 h-4 fill-white" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}
                     </button>
                     <div className="flex items-center gap-3 px-3 py-1.5 bg-slate-800/40 rounded-lg border border-white/5 ml-2">
@@ -2138,7 +2138,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                         </div>
                         <div className="h-5 w-px bg-white/10"></div>
                         <div className="flex items-center justify-center w-4">
-                            <div className={`w-2 h-2 rounded-full transition-all duration-75 ${metronomeBeat?.isStrong ? 'bg-amber-500 scale-125 shadow-[0_0_10px_rgba(245,158,11,0.8)]' : (metronomeBeat ? 'bg-cyan-400 scale-110' : 'bg-slate-700')}`}></div>
+                            <div className={`w-2 h-2 rounded-full transition-all duration-75 ${metronomeBeat?.isStrong ? 'bg-amber-500 scale-125 shadow-md' : (metronomeBeat ? 'bg-cyan-400 scale-110' : 'bg-slate-700')}`}></div>
                         </div>
                     </div>
                     <div className="flex items-center gap-0.5 ml-1">
@@ -2161,9 +2161,9 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                             }} 
                             className={`px-2.5 py-1.5 rounded text-[10px] font-black uppercase transition-all flex items-center gap-1.5 ${
                                 editorViewMode === 'bpm' 
-                                    ? 'bg-amber-500 text-white shadow-[0_0_10px_rgba(245,158,11,0.4)]' 
+                                    ? 'bg-amber-500 text-white shadow-md' 
                                     : editorViewMode === 'velocity'
-                                        ? 'bg-emerald-500 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]'
+                                        ? 'bg-emerald-500 text-white shadow-md'
                                         : 'hover:bg-slate-700 text-slate-300'
                             }`}
                             title="Switch view mode: Note -> BPM -> Velocity"
@@ -2180,7 +2180,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                 <button 
                                     key={tool} 
                                     onClick={() => setActiveTool(tool)} 
-                                    className={`px-2 py-1.5 rounded text-[10px] font-bold uppercase transition-colors ${activeTool === tool ? 'bg-cyan-500 text-white shadow-[0_0_10px_rgba(6,182,212,0.3)]' : 'hover:bg-slate-700 text-slate-300'}`}
+                                    className={`px-2 py-1.5 rounded text-[10px] font-bold uppercase transition-colors ${activeTool === tool ? 'bg-cyan-500 text-white shadow-md' : 'hover:bg-slate-700 text-slate-300'}`}
                                 >
                                     {tool}
                                 </button>
@@ -2259,7 +2259,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                                 e.stopPropagation();
                                                 handleTapTempo();
                                             }}
-                                            className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-black rounded uppercase transition shadow-lg shadow-amber-900/20 active:scale-95"
+                                            className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-black rounded uppercase transition shadow-lg active:scale-95"
                                         >
                                             Tap per Beat
                                         </button>
@@ -2563,7 +2563,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
                                     {isVertical ? (
                                         <div className="absolute left-0 right-0 z-40" style={{ top: totalWidth - tickToPx(cursorTick), pointerEvents: 'none' }}>
-                                            <div className="absolute left-0 right-0 h-0.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />
+                                            <div className="absolute left-0 right-0 h-0.5 bg-amber-400 shadow-md" />
                                             <div className="absolute -top-3 right-2 flex items-center justify-center gap-1.5 p-1 rounded-full bg-slate-900/80 border border-white/10" style={{ pointerEvents: 'auto' }}>
                                                 <button
                                                     onMouseDown={(e) => { e.stopPropagation(); handleDeleteTempoPoint(); }}
@@ -2586,7 +2586,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                         </div>
                                     ) : (
                                         <div className="absolute top-0 bottom-0 z-40" style={{ left: tickToPx(cursorTick), pointerEvents: 'none' }}>
-                                            <div className="absolute top-0 bottom-0 w-0.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />
+                                            <div className="absolute top-0 bottom-0 w-0.5 bg-amber-400 shadow-md" />
                                             <div className="absolute -top-4 -translate-x-1/2 flex items-center justify-center gap-1.5 p-1 rounded-full bg-slate-900/50" style={{ pointerEvents: 'auto' }}>
                                                 <button
                                                     onMouseDown={(e) => { e.stopPropagation(); handleDeleteTempoPoint(); }}
@@ -2719,11 +2719,11 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
                                     {/* Cursor Indicator Line */}
                                     {isVertical ? (
-                                        <div className="absolute left-0 right-0 h-0.5 bg-emerald-400 z-40 pointer-events-none shadow-[0_0_10px_rgba(16,185,129,0.8)]" style={{ top: totalWidth - tickToPx(cursorTick) }}>
+                                        <div className="absolute left-0 right-0 h-0.5 bg-emerald-400 z-40 pointer-events-none shadow-md" style={{ top: totalWidth - tickToPx(cursorTick) }}>
                                             <div className="w-4 h-4 -mt-2 -ml-2 bg-emerald-400 rotate-45 transform"></div>
                                         </div>
                                     ) : (
-                                        <div className="absolute top-0 bottom-0 w-0.5 bg-emerald-400 z-40 pointer-events-none shadow-[0_0_10px_rgba(16,185,129,0.8)]" style={{ left: tickToPx(cursorTick) }}>
+                                        <div className="absolute top-0 bottom-0 w-0.5 bg-emerald-400 z-40 pointer-events-none shadow-md" style={{ left: tickToPx(cursorTick) }}>
                                             <div className="w-4 h-4 -ml-2 -mt-2 bg-emerald-400 rotate-45 transform"></div>
                                         </div>
                                     )}
@@ -2801,11 +2801,11 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                                     </div>
                                     
                                     {isVertical ? (
-                                        <div className="absolute left-0 right-0 h-0.5 bg-cyan-400 z-40 pointer-events-none shadow-[0_0_10px_rgba(34,211,238,0.8)]" style={{ top: totalWidth - tickToPx(cursorTick) }}>
+                                        <div className="absolute left-0 right-0 h-0.5 bg-cyan-400 z-40 pointer-events-none shadow-md" style={{ top: totalWidth - tickToPx(cursorTick) }}>
                                             <div className="w-4 h-4 -mt-2 -ml-2 bg-cyan-400 rotate-45 transform"></div>
                                         </div>
                                     ) : (
-                                        <div className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 z-40 pointer-events-none shadow-[0_0_10px_rgba(34,211,238,0.8)]" style={{ left: tickToPx(cursorTick) }}>
+                                        <div className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 z-40 pointer-events-none shadow-md" style={{ left: tickToPx(cursorTick) }}>
                                             <div className="w-4 h-4 -ml-2 -mt-2 bg-cyan-400 rotate-45 transform"></div>
                                         </div>
                                     )}
@@ -3066,7 +3066,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
                             </div>
                         </div>
 
-                        <button onClick={() => setIsSettingsOpen(false)} className="w-full mt-8 bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg transition-colors uppercase tracking-widest text-sm shadow-lg shadow-blue-900/20">Close</button>
+                        <button onClick={() => setIsSettingsOpen(false)} className="w-full mt-8 bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg transition-colors uppercase tracking-widest text-sm shadow-lg">Close</button>
                     </div>
                 </div>
             )}

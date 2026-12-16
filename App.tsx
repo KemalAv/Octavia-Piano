@@ -9309,7 +9309,7 @@ const AppContent: React.FC = () => {
                     }}
                     className={`absolute top-[80px] left-1/2 z-[70] bg-slate-950/95 border ${
                       backingTrackStatus === 'error' || !!backingTrackError
-                        ? 'border-red-500/60 shadow-red-950/50'
+                        ? 'border-red-500/60'
                         : 'border-cyan-500/30'
                     } rounded-full px-5 py-2.5 flex items-center gap-3 shadow-2xl pointer-events-auto cursor-pointer hover:bg-slate-900 transition-colors`}
                   >
@@ -9608,6 +9608,7 @@ const AppContent: React.FC = () => {
                       </div>
                       <FallingNotesArea
                         isRising={true}
+                        hideStats={true}
                         notes={[]}
                         liveNotes={freePlayLiveNotes}
                         currentTimeMs={freePlayElapsedTime}
@@ -9884,15 +9885,15 @@ const AppContent: React.FC = () => {
                       resolutionScale={resolutionScale}
                     />
                     {showHand3D && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
-                    {viewMode === "falling" && !isFreePlayMode && (
-                      <div className="absolute bottom-4 left-2 z-[45] pointer-events-none select-none rounded-lg border border-white/10 bg-slate-900/85 px-2.5 py-1.5 font-mono text-sm tabular-nums text-white shadow-xl">
+                    {viewMode === "falling" && (
+                      <div className="absolute bottom-4 left-2 z-[45] pointer-events-none select-none rounded-lg border border-white/10 bg-slate-900/85 px-2.5 py-1.5 font-mono text-sm tabular-nums text-white shadow-lg">
                         <div className="flex justify-between gap-4 border-b border-white/5 pb-1">
                           <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">Key</span>
-                          <span className="font-bold text-cyan-400">{formatKeySignatureForDisplay(getActiveKeySignature(musicalCurrentTimeMs, signatureEvents, initialKeySignature))}</span>
+                          <span className="font-bold text-cyan-400">{formatKeySignatureForDisplay(isFreePlayMode ? "C" : getActiveKeySignature(musicalCurrentTimeMs, signatureEvents, initialKeySignature))}</span>
                         </div>
                         <div className="flex justify-between gap-4 pt-1">
                           <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">BPM</span>
-                          <span className="font-bold text-yellow-400">{Math.round(activeBpmForDisplay)}</span>
+                          <span className="font-bold text-yellow-400">{Math.round(isFreePlayMode ? freePlayBpm : activeBpmForDisplay)}</span>
                         </div>
                       </div>
                     )}
@@ -10143,7 +10144,7 @@ const AppContent: React.FC = () => {
                   setShowCalibrationTutorial(false);
                   executeCalibrationStart();
                 }}
-                className="flex-1 py-2 px-4 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-semibold transition text-sm cursor-pointer shadow-lg shadow-amber-500/10"
+                className="flex-1 py-2 px-4 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-semibold transition text-sm cursor-pointer shadow-lg"
               >
                 Start Calibration
               </button>

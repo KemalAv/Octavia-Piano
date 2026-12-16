@@ -364,6 +364,7 @@ export interface OnlineSong {
   title: string;
   artist: string;
   arranger?: string;
+  difficulty_name?: string | null;
   description?: string;
   file_path: string;
   uploader_id: string;

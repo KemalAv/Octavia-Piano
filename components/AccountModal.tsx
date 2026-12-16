@@ -233,6 +233,10 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
         setMessage({ type: 'error', text: 'User not logged in.' });
         return;
     }
+    if (bio.length > 300) {
+        setMessage({ type: 'error', text: 'Bio cannot exceed 300 characters.' });
+        return;
+    }
 
     setLoadingBio(true);
     setMessage(null);
@@ -488,15 +492,15 @@ const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose, onGoToOnli
                                   <textarea
                                       value={bio}
                                       onChange={(e) => setBio(e.target.value)}
-                                      maxLength={100}
-                                      className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-20 resize-none"
+                                      maxLength={300}
+                                      className="w-full p-2 rounded bg-slate-700 border border-slate-600 text-white focus:ring-cyan-500 h-24 resize-none"
                                       placeholder={t.tellUsAboutYourself}
                                       disabled={loadingBio}
                                   />
                                   <div className="flex justify-between items-center">
-                                      <span className={`text-xs ${bio.length > 100 ? 'text-red-400' : 'text-slate-400'}`}>{bio.length}/100</span>
+                                      <span className={`text-xs ${bio.length > 300 ? 'text-red-400' : 'text-slate-400'}`}>{bio.length}/300</span>
                                       <div className="flex gap-2">
-                                          <button onClick={handleUpdateBio} className="px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-xs" disabled={loadingBio}>{loadingBio ? '...' : 'Save'}</button>
+                                          <button onClick={handleUpdateBio} className="px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={loadingBio || bio.length > 300}>{loadingBio ? '...' : 'Save'}</button>
                                           <button onClick={() => { setIsEditingBio(false); setBio(profile?.bio || ''); }} className="px-3 py-1 bg-slate-600 hover:bg-slate-500 rounded text-xs" disabled={loadingBio}>{t.cancel}</button>
                                       </div>
                                   </div>

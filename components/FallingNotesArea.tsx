@@ -698,13 +698,13 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
           <div className="space-y-1 px-1 pb-1">
             <div className="flex justify-between gap-4 border-b border-white/5 pb-1">
               <span className="opacity-60 text-[10px] uppercase font-sans tracking-tight">Key</span>
-              <span className="text-cyan-400 font-bold drop-shadow-[0_0_8px_rgba(34,211,238,0.4)]">
+              <span className="text-cyan-400 font-bold drop-shadow-md">
                 {formatKeySignatureForDisplay(activeKeySignature)}
               </span>
             </div>
             <div className="flex justify-between gap-4">
               <span className="opacity-60 text-[10px] uppercase font-sans tracking-tight">BPM</span>
-              <span className="text-yellow-400 font-bold drop-shadow-[0_0_8px_rgba(250,204,21,0.4)]">
+              <span className="text-yellow-400 font-bold drop-shadow-md">
                 {Math.round(activeTempoBpm)}
               </span>
             </div>

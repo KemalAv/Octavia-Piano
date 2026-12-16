@@ -32,9 +32,9 @@ export const OffsetIndicator: React.FC<OffsetIndicatorProps> = ({
   goodWindow,
   className = "",
 }) => {
-  const maxDisplayOffset = 500; // 500ms scale range as requested
+  const maxDisplayOffset = 250; // ±250ms scale range
 
-  // Position calculations (0% = +500ms Early, 50% = 0ms, 100% = -500ms Late)
+  // Position calculations (0% = +250ms Early, 50% = 0ms, 100% = -250ms Late)
   const calcIndicatorPct = (val: number) => {
     const clamped = Math.max(-maxDisplayOffset, Math.min(maxDisplayOffset, val));
     return 50 - (clamped / maxDisplayOffset) * 50;
@@ -42,11 +42,15 @@ export const OffsetIndicator: React.FC<OffsetIndicatorProps> = ({
 
   const midiPct = calcIndicatorPct(midiHitTiming);
 
-  // Widths of judgment zones
-  const pW = (perfectWindow / maxDisplayOffset) * 50;
-  const grW = ((greatWindow - perfectWindow) / maxDisplayOffset) * 50;
-  const goW = ((goodWindow - greatWindow) / maxDisplayOffset) * 50;
-  const miW = 50 - (goodWindow / maxDisplayOffset) * 50;
+  // Widths of judgment zones (clamped to ±250ms display range)
+  const clampedPerfect = Math.min(perfectWindow, maxDisplayOffset);
+  const clampedGreat = Math.min(Math.max(greatWindow, clampedPerfect), maxDisplayOffset);
+  const clampedGood = Math.min(Math.max(goodWindow, clampedGreat), maxDisplayOffset);
+
+  const pW = (clampedPerfect / maxDisplayOffset) * 50;
+  const grW = ((clampedGreat - clampedPerfect) / maxDisplayOffset) * 50;
+  const goW = ((clampedGood - clampedGreat) / maxDisplayOffset) * 50;
+  const miW = Math.max(0, 50 - (clampedGood / maxDisplayOffset) * 50);
 
   const getJudgmentColor = (val: number) => {
     const abs = Math.abs(val);
@@ -75,7 +79,7 @@ export const OffsetIndicator: React.FC<OffsetIndicatorProps> = ({
       <div className="bg-black/60 border border-white/10 px-3 py-1.5 rounded-md shadow-xl flex flex-col items-center gap-1 w-[220px]">
         {/* Slim Header: Centered Offset Number */}
         <div className="w-full flex justify-center">
-          <span className={`font-mono font-black text-[11px] ${getJudgmentColor(midiHitTiming)} drop-shadow-[0_0_8px_currentColor] tracking-wide`}>
+          <span className={`font-mono font-black text-[11px] ${getJudgmentColor(midiHitTiming)} drop-shadow-md tracking-wide`}>
             {displayMs > 0 ? `+${displayMs}` : displayMs}ms
           </span>
         </div>
@@ -101,17 +105,17 @@ export const OffsetIndicator: React.FC<OffsetIndicatorProps> = ({
 
           {/* Timing Needle */}
           <div 
-            className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)] -translate-x-1/2 transition-all duration-75 z-20"
+            className="absolute top-0 bottom-0 w-0.5 bg-white shadow-md -translate-x-1/2 transition-all duration-75 z-20"
             style={{ left: `${midiPct}%` }}
           >
             <div className="absolute -top-0.5 -bottom-0.5 left-1/2 -translate-x-1/2 w-1 bg-white rounded-full"></div>
           </div>
         </div>
 
-        {/* Slim Legend with +500 and -500ms */}
+        {/* Slim Legend with +250 and -250ms */}
         <div className="w-full flex justify-between text-[7px] font-black text-white uppercase tracking-widest px-0.5">
-          <span className="text-white">+500ms</span>
-          <span className="text-white">-500ms</span>
+          <span className="text-white">+250ms</span>
+          <span className="text-white">-250ms</span>
         </div>
       </div>
     </div>

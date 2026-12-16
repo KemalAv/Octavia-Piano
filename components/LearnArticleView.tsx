@@ -1641,7 +1641,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
           <div className="h-5 w-px bg-slate-800 hidden sm:block" />
 
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-900/80 to-blue-950 border border-cyan-500/40 flex items-center justify-center text-cyan-300 font-mono text-xs font-black tracking-tighter shadow-sm shadow-cyan-950">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-900/80 to-blue-950 border border-cyan-500/40 flex items-center justify-center text-cyan-300 font-mono text-xs font-black tracking-tighter shadow-sm">
               OCT
             </div>
             <div>
@@ -1674,7 +1674,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                 onClick={() => handleSelectChapter(ch.id)}
                 className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between gap-2.5 whitespace-nowrap md:whitespace-normal cursor-pointer ${
                   isActive
-                    ? 'bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 text-white border-l-4 border-l-cyan-400 border-y border-r border-cyan-500/30 shadow-lg shadow-cyan-950/50 ring-1 ring-cyan-500/20'
+                    ? 'bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 text-white border-l-4 border-l-cyan-400 border-y border-r border-cyan-500/30 shadow-lg ring-1 ring-cyan-500/20'
                     : 'text-slate-400 hover:bg-slate-900/40 hover:text-slate-200 border border-transparent'
                 }`}
               >
@@ -3783,9 +3783,20 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
 
                 <div className="w-full overflow-x-auto custom-scrollbar pb-1">
                   <svg viewBox="0 0 860 310" className="w-full min-w-[760px] h-auto select-none font-sans">
+                    <defs>
+                      <linearGradient id="ingameHandSkin" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#f0cbb0" />
+                        <stop offset="55%" stopColor="#dfa987" />
+                        <stop offset="100%" stopColor="#bd8565" />
+                      </linearGradient>
+                      <linearGradient id="ingamePalmShade" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#e5b392" />
+                        <stop offset="100%" stopColor="#b0795a" />
+                      </linearGradient>
+                    </defs>
                     <rect width="860" height="310" rx="8" fill="#0a0f1d" stroke="#334155" />
 
-                    {/* PANEL A: Left & Right Hand 5-Finger Keyboard Mapping */}
+                    {/* PANEL A: Left & Right Hand 5-Finger Keyboard Mapping (Natural In-Game Hand Silhouette) */}
                     <g transform="translate(18, 16)">
                       <rect width="500" height="278" rx="6" fill="#0a0f1a" stroke="#1e293b" />
                       <text x="16" y="22" fill="#94a3b8" fontSize="13.5" fontFamily="monospace" fontWeight="bold">
@@ -3797,27 +3808,103 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                         <text x="102" y="12" textAnchor="middle" fill="#818cf8" fontSize="13" fontFamily="monospace" fontWeight="bold">
                           {L("LEFT HAND (C3–G3) • 5→1 INWARD", "TANGAN KIRI (C3–G3) • 5→1 KE DALAM", "MANO IZQUIERDA (C3–G3) • 5→1")}
                         </text>
+                        {/* White Keys */}
                         {[
-                          { k: 'C3', f: '5', name: 'Pinky', len: 56 },
-                          { k: 'D3', f: '4', name: 'Ring', len: 70 },
-                          { k: 'E3', f: '3', name: 'Middle', len: 78 },
-                          { k: 'F3', f: '2', name: 'Index', len: 68 },
-                          { k: 'G3', f: '1', name: 'Thumb', len: 46 },
+                          { k: 'C3', f: '5', name: 'Pinky' },
+                          { k: 'D3', f: '4', name: 'Ring' },
+                          { k: 'E3', f: '3', name: 'Middle' },
+                          { k: 'F3', f: '2', name: 'Index' },
+                          { k: 'G3', f: '1', name: 'Thumb' },
                         ].map((item, i) => (
                           <g key={i} transform={`translate(${i * 41}, 22)`}>
-                            <rect width="39" height="92" rx="3" fill="#0f172a" stroke="#4f46e5" strokeWidth="1.2" />
-                            <text x="19.5" y="82" textAnchor="middle" fill="#cbd5e1" fontSize="12.5" fontFamily="monospace" fontWeight="bold">{item.k}</text>
-                            {/* Finger Vector Column */}
-                            {(() => { const t = 140 - item.len; return (<g><rect x="-1" y="148" width="41" height="46" fill="#27246b" /><path d={`M 5 150 L 6 ${t+14} Q 6 ${t} 19.5 ${t} Q 33 ${t} 33 ${t+14} L 34 150 Z`} fill="#312e81" stroke="#818cf8" strokeWidth="1.5" strokeLinejoin="round" /><rect x="13" y={t+5} width="13" height="9" rx="4" fill="#ffffff" fillOpacity="0.22" /><line x1="8" y1={t+46} x2="31" y2={t+46} stroke="#818cf8" strokeOpacity="0.55" strokeWidth="1" /><line x1="8" y1={t+68} x2="31" y2={t+68} stroke="#818cf8" strokeOpacity="0.55" strokeWidth="1" /></g>); })()}
-                            <circle cx="19.5" cy="50" r="11" fill="#312e81" stroke="#818cf8" strokeWidth="1.5" />
-                            <text x="19.5" y="54" textAnchor="middle" fill="#ffffff" fontSize="13.5" fontFamily="monospace" fontWeight="bold">{item.f}</text>
-                            <text x="19.5" y="176" textAnchor="middle" fill="#cbd5e1" fontSize="10.5" fontFamily="monospace">{fingerName(item.name)}</text>
+                            <rect width="39" height="90" rx="3" fill="#0f172a" stroke="#4f46e5" strokeWidth="1.2" />
+                            <text x="19.5" y="76" textAnchor="middle" fill="#cbd5e1" fontSize="11.5" fontFamily="monospace" fontWeight="bold">{item.k}</text>
                           </g>
                         ))}
                         {/* Black keys */}
-                        <rect x="29" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
-                        <rect x="70" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
-                        <rect x="152" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="29" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="70" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="152" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+
+                        {/* Natural Anatomical Left Hand (matching in-game 3D hand proportions) */}
+                        <g transform="translate(0, 22)">
+                          {/* Wrist & Forearm */}
+                          <path d="M 52 178 L 56 196 L 136 196 L 140 176 Z" fill="#a87052" stroke="#7c4e36" strokeWidth="1" />
+                          {/* Unified Organic Palm & Thumb-to-Pinky Hand Silhouette */}
+                          <path
+                            d="M 50 180
+                               C 34 176, 20 162, 16 144
+                               L 11 103
+                               C 10 92, 14 86, 20 86
+                               C 26 86, 30 92, 31 103
+                               L 36 135
+                               L 49 132
+                               L 51 90
+                               C 51 79, 55 73, 61 73
+                               C 67 73, 71 79, 71 90
+                               L 73 130
+                               L 89 128
+                               L 91 84
+                               C 91 72, 96 66, 102 66
+                               C 108 66, 112 72, 112 84
+                               L 114 130
+                               L 130 132
+                               L 133 91
+                               C 134 80, 138 74, 143 74
+                               C 149 74, 153 80, 153 91
+                               L 152 136
+                               C 158 136, 164 132, 168 124
+                               L 175 107
+                               C 178 99, 184 96, 189 98
+                               C 194 100, 195 108, 192 117
+                               L 180 148
+                               C 172 167, 156 178, 138 180
+                               Z"
+                            fill="url(#ingameHandSkin)"
+                            stroke="#818cf8"
+                            strokeWidth="1.4"
+                            strokeLinejoin="round"
+                          />
+                          {/* Soft Dorsal Palm Contour */}
+                          <path
+                            d="M 38 148 Q 92 138 148 148 Q 146 172 95 174 Q 44 172 38 148 Z"
+                            fill="url(#ingamePalmShade)"
+                            fillOpacity="0.45"
+                          />
+                          {/* Fingernails */}
+                          <rect x="14.5" y="88.5" width="11" height="7" rx="3.5" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="55" y="75.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="96" y="68.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="137" y="76.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <ellipse cx="185.5" cy="103.5" rx="5.5" ry="3.8" transform="rotate(22 185.5 103.5)" fill="#f7dfd0" fillOpacity="0.7" />
+                          {/* Subtle Knuckle & Joint Creases */}
+                          <g stroke="#9a6448" strokeOpacity="0.45" strokeWidth="1" fill="none" strokeLinecap="round">
+                            <path d="M 15 113 Q 21 111 27 113" />
+                            <path d="M 55 104 Q 61 102 67 104" />
+                            <path d="M 96 98 Q 102 96 108 98" />
+                            <path d="M 137 105 Q 143 103 149 105" />
+                            <path d="M 171 124 Q 178 126 184 129" />
+                            <circle cx="24" cy="142" r="3" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="62" cy="138" r="3.5" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="102" cy="136" r="3.8" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="141" cy="139" r="3.5" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                          </g>
+                        </g>
+
+                        {/* Finger Number Badges on Keys */}
+                        {[
+                          { x: 19.5, y: 74, f: '5', name: 'Pinky' },
+                          { x: 60.5, y: 74, f: '4', name: 'Ring' },
+                          { x: 101.5, y: 74, f: '3', name: 'Middle' },
+                          { x: 142.5, y: 74, f: '2', name: 'Index' },
+                          { x: 183.5, y: 74, f: '1', name: 'Thumb' },
+                        ].map((item, i) => (
+                          <g key={i}>
+                            <circle cx={item.x} cy={item.y} r="10.5" fill="#312e81" stroke="#818cf8" strokeWidth="1.5" />
+                            <text x={item.x} y={item.y + 4} textAnchor="middle" fill="#ffffff" fontSize="12.5" fontFamily="monospace" fontWeight="bold">{item.f}</text>
+                            <text x={item.x} y={214} textAnchor="middle" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace">{fingerName(item.name)}</text>
+                          </g>
+                        ))}
                       </g>
 
                       {/* Right Hand (C4–G4: 1-2-3-4-5) */}
@@ -3825,30 +3912,106 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                         <text x="102" y="12" textAnchor="middle" fill="#38bdf8" fontSize="13" fontFamily="monospace" fontWeight="bold">
                           {L("RIGHT HAND (C4–G4) • 1→5 OUTWARD", "TANGAN KANAN (C4–G4) • 1→5 KE LUAR", "MANO DERECHA (C4–G4) • 1→5")}
                         </text>
+                        {/* White Keys */}
                         {[
-                          { k: 'C4', f: '1', name: 'Thumb', len: 46 },
-                          { k: 'D4', f: '2', name: 'Index', len: 68 },
-                          { k: 'E4', f: '3', name: 'Middle', len: 78 },
-                          { k: 'F4', f: '4', name: 'Ring', len: 70 },
-                          { k: 'G4', f: '5', name: 'Pinky', len: 56 },
+                          { k: 'C4', f: '1', name: 'Thumb' },
+                          { k: 'D4', f: '2', name: 'Index' },
+                          { k: 'E4', f: '3', name: 'Middle' },
+                          { k: 'F4', f: '4', name: 'Ring' },
+                          { k: 'G4', f: '5', name: 'Pinky' },
                         ].map((item, i) => (
                           <g key={i} transform={`translate(${i * 41}, 22)`}>
-                            <rect width="39" height="92" rx="3" fill="#0f172a" stroke="#0284c7" strokeWidth="1.2" />
-                            <text x="19.5" y="82" textAnchor="middle" fill="#cbd5e1" fontSize="12.5" fontFamily="monospace" fontWeight="bold">{item.k}</text>
-                            {/* Finger Vector Column */}
-                            {(() => { const t = 140 - item.len; return (<g><rect x="-1" y="148" width="41" height="46" fill="#0a3a58" /><path d={`M 5 150 L 6 ${t+14} Q 6 ${t} 19.5 ${t} Q 33 ${t} 33 ${t+14} L 34 150 Z`} fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.5" strokeLinejoin="round" /><rect x="13" y={t+5} width="13" height="9" rx="4" fill="#ffffff" fillOpacity="0.22" /><line x1="8" y1={t+46} x2="31" y2={t+46} stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1" /><line x1="8" y1={t+68} x2="31" y2={t+68} stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1" /></g>); })()}
-                            <circle cx="19.5" cy="50" r="11" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.5" />
-                            <text x="19.5" y="54" textAnchor="middle" fill="#ffffff" fontSize="13.5" fontFamily="monospace" fontWeight="bold">{item.f}</text>
-                            <text x="19.5" y="176" textAnchor="middle" fill="#cbd5e1" fontSize="10.5" fontFamily="monospace">{fingerName(item.name)}</text>
+                            <rect width="39" height="90" rx="3" fill="#0f172a" stroke="#0284c7" strokeWidth="1.2" />
+                            <text x="19.5" y="76" textAnchor="middle" fill="#cbd5e1" fontSize="11.5" fontFamily="monospace" fontWeight="bold">{item.k}</text>
                           </g>
                         ))}
                         {/* Black keys */}
-                        <rect x="29" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
-                        <rect x="70" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
-                        <rect x="152" y="22" width="24" height="52" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="29" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="70" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+                        <rect x="152" y="22" width="22" height="40" rx="2" fill="#020617" stroke="#334155" />
+
+                        {/* Natural Anatomical Right Hand (bilateral mirror of Left Hand) */}
+                        <g transform="translate(203, 22) scale(-1, 1)">
+                          {/* Wrist & Forearm */}
+                          <path d="M 52 178 L 56 196 L 136 196 L 140 176 Z" fill="#a87052" stroke="#7c4e36" strokeWidth="1" />
+                          {/* Unified Organic Palm & Thumb-to-Pinky Hand Silhouette */}
+                          <path
+                            d="M 50 180
+                               C 34 176, 20 162, 16 144
+                               L 11 103
+                               C 10 92, 14 86, 20 86
+                               C 26 86, 30 92, 31 103
+                               L 36 135
+                               L 49 132
+                               L 51 90
+                               C 51 79, 55 73, 61 73
+                               C 67 73, 71 79, 71 90
+                               L 73 130
+                               L 89 128
+                               L 91 84
+                               C 91 72, 96 66, 102 66
+                               C 108 66, 112 72, 112 84
+                               L 114 130
+                               L 130 132
+                               L 133 91
+                               C 134 80, 138 74, 143 74
+                               C 149 74, 153 80, 153 91
+                               L 152 136
+                               C 158 136, 164 132, 168 124
+                               L 175 107
+                               C 178 99, 184 96, 189 98
+                               C 194 100, 195 108, 192 117
+                               L 180 148
+                               C 172 167, 156 178, 138 180
+                               Z"
+                            fill="url(#ingameHandSkin)"
+                            stroke="#38bdf8"
+                            strokeWidth="1.4"
+                            strokeLinejoin="round"
+                          />
+                          {/* Soft Dorsal Palm Contour */}
+                          <path
+                            d="M 38 148 Q 92 138 148 148 Q 146 172 95 174 Q 44 172 38 148 Z"
+                            fill="url(#ingamePalmShade)"
+                            fillOpacity="0.45"
+                          />
+                          {/* Fingernails */}
+                          <rect x="14.5" y="88.5" width="11" height="7" rx="3.5" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="55" y="75.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="96" y="68.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <rect x="137" y="76.5" width="12" height="7.5" rx="3.8" fill="#f7dfd0" fillOpacity="0.7" />
+                          <ellipse cx="185.5" cy="103.5" rx="5.5" ry="3.8" transform="rotate(22 185.5 103.5)" fill="#f7dfd0" fillOpacity="0.7" />
+                          {/* Subtle Knuckle & Joint Creases */}
+                          <g stroke="#9a6448" strokeOpacity="0.45" strokeWidth="1" fill="none" strokeLinecap="round">
+                            <path d="M 15 113 Q 21 111 27 113" />
+                            <path d="M 55 104 Q 61 102 67 104" />
+                            <path d="M 96 98 Q 102 96 108 98" />
+                            <path d="M 137 105 Q 143 103 149 105" />
+                            <path d="M 171 124 Q 178 126 184 129" />
+                            <circle cx="24" cy="142" r="3" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="62" cy="138" r="3.5" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="102" cy="136" r="3.8" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                            <circle cx="141" cy="139" r="3.5" fill="#c78d6c" fillOpacity="0.35" stroke="none" />
+                          </g>
+                        </g>
+
+                        {/* Finger Number Badges on Keys */}
+                        {[
+                          { x: 19.5, y: 74, f: '1', name: 'Thumb' },
+                          { x: 60.5, y: 74, f: '2', name: 'Index' },
+                          { x: 101.5, y: 74, f: '3', name: 'Middle' },
+                          { x: 142.5, y: 74, f: '4', name: 'Ring' },
+                          { x: 183.5, y: 74, f: '5', name: 'Pinky' },
+                        ].map((item, i) => (
+                          <g key={i}>
+                            <circle cx={item.x} cy={item.y} r="10.5" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.5" />
+                            <text x={item.x} y={item.y + 4} textAnchor="middle" fill="#ffffff" fontSize="12.5" fontFamily="monospace" fontWeight="bold">{item.f}</text>
+                            <text x={item.x} y={214} textAnchor="middle" fill="#cbd5e1" fontSize="9.5" fontFamily="monospace">{fingerName(item.name)}</text>
+                          </g>
+                        ))}
                       </g>
 
-                      <text x="250" y="264" textAnchor="middle" fill="#64748b" fontSize="12" fontFamily="monospace">
+                      <text x="250" y="268" textAnchor="middle" fill="#64748b" fontSize="12" fontFamily="monospace">
                         {L("Mirror: going UP = 5→1 (Left Hand), 1→5 (Right Hand).", "Cermin: naik nada = 5→1 (Tangan Kiri), 1→5 (Tangan Kanan).", "Espejo: subir = 5→1 (Mano Izq.), 1→5 (Mano Der.).")}
                       </text>
                     </g>
@@ -6512,7 +6675,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectChapter('perfectpitch')}
-                  className="px-5 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs md:text-sm flex items-center gap-2 transition-all shadow-lg shadow-cyan-950 active:scale-95 flex-shrink-0 border border-cyan-400/30 cursor-pointer"
+                  className="px-5 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs md:text-sm flex items-center gap-2 transition-all shadow-lg active:scale-95 flex-shrink-0 border border-cyan-400/30 cursor-pointer"
                 >
                   <span>{isId ? 'Buka Pelatihan Perfect Pitch' : isEs ? 'Ir a Oído Absoluto' : 'Open Perfect Pitch Trainer'}</span>
                   <span>→</span>
@@ -6879,7 +7042,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                       className={`w-full md:w-auto px-6 py-3.5 rounded-xl font-black text-base shadow-lg flex items-center justify-center gap-3 transition-all border ${
                         isAudioTonePlaying
                           ? 'bg-slate-800 border-slate-700 text-slate-400 cursor-not-allowed opacity-80 scale-[0.99]'
-                          : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-950 active:scale-95 border-cyan-400/30 cursor-pointer'
+                          : 'bg-cyan-600 hover:bg-cyan-500 text-white active:scale-95 border-cyan-400/30 cursor-pointer'
                       }`}
                     >
                       {/* Animated Soundwave bars */}
@@ -7008,9 +7171,9 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
 
                         if (earQuizAnswered) {
                           if (isCorrectNote) {
-                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg shadow-emerald-900/50 scale-[1.02] ring-2 ring-emerald-400';
+                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg scale-[1.02] ring-2 ring-emerald-400';
                           } else if (isGuessedNote && !isCorrectNote) {
-                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg shadow-rose-900/50 animate-shake';
+                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg animate-shake';
                           } else {
                             btnStyle = 'opacity-40 bg-slate-950 border-slate-900 text-slate-500 cursor-not-allowed';
                           }
@@ -7102,9 +7265,9 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                         let btnStyle = 'bg-slate-900/90 hover:bg-slate-800 border-slate-800 hover:border-slate-700 text-slate-200';
                         if (earQuizAnswered) {
                           if (isCorrectChoice) {
-                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg shadow-emerald-900/50 scale-[1.02] ring-2 ring-emerald-400';
+                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg scale-[1.02] ring-2 ring-emerald-400';
                           } else if (isGuessedChoice && !isCorrectChoice) {
-                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg shadow-rose-900/50';
+                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg';
                           } else {
                             btnStyle = 'opacity-40 bg-slate-950 border-slate-900 text-slate-500 cursor-not-allowed';
                           }
@@ -7215,9 +7378,9 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                         let btnStyle = 'bg-slate-900/90 hover:bg-slate-800 border-slate-800 hover:border-slate-700 text-slate-200';
                         if (earQuizAnswered) {
                           if (isCorrectChoice) {
-                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg shadow-emerald-900/50 scale-[1.02] ring-2 ring-emerald-400';
+                            btnStyle = 'bg-emerald-600/90 border-cyan-400 text-white shadow-lg scale-[1.02] ring-2 ring-emerald-400';
                           } else if (isGuessedChoice && !isCorrectChoice) {
-                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg shadow-rose-900/50';
+                            btnStyle = 'bg-rose-700/90 border-rose-400 text-white shadow-lg';
                           } else {
                             btnStyle = 'opacity-40 bg-slate-950 border-slate-900 text-slate-500 cursor-not-allowed';
                           }
@@ -7817,7 +7980,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenMidiEditor}
-                    className="px-4 py-2.5 rounded-lg bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-semibold transition-all flex items-center gap-2 flex-shrink-0 shadow-lg shadow-cyan-900/30 border border-cyan-400/30 active:scale-95"
+                    className="px-4 py-2.5 rounded-lg bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-semibold transition-all flex items-center gap-2 flex-shrink-0 shadow-lg border border-cyan-400/30 active:scale-95"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
@@ -8665,7 +8828,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenMidiEditor}
-                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-cyan-900/40 border border-cyan-300/40 active:scale-95 inline-flex items-center gap-2.5"
+                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition-all shadow-lg border border-cyan-300/40 active:scale-95 inline-flex items-center gap-2.5"
                   >
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
@@ -8829,7 +8992,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                       onClick={() => handleSelectChapter(ch.id)}
                       className={`h-2 rounded-full transition-all cursor-pointer ${
                         idx === currentIndex
-                          ? 'w-7 bg-cyan-400 shadow-sm shadow-cyan-400/50'
+                          ? 'w-7 bg-cyan-400 shadow-sm'
                           : idx < currentIndex
                           ? 'w-2 bg-cyan-400 hover:bg-cyan-300'
                           : 'w-2 bg-slate-700 hover:bg-slate-600'
@@ -8845,7 +9008,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSelectChapter(nextChapter.id)}
-                    className="w-full md:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 text-white font-bold text-xs md:text-sm transition-all shadow-lg shadow-cyan-900/30 flex items-center justify-between md:justify-start gap-3 active:scale-95 group border border-cyan-400/30 cursor-pointer"
+                    className="w-full md:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 text-white font-bold text-xs md:text-sm transition-all shadow-lg flex items-center justify-between md:justify-start gap-3 active:scale-95 group border border-cyan-400/30 cursor-pointer"
                   >
                     <div className="text-left md:text-right">
                       <div className="text-[10px] uppercase font-mono tracking-wider text-cyan-100">{t.nextChapter}</div>
@@ -8857,7 +9020,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                   <button
                     type="button"
                     onClick={isModal ? onCloseModal : onBackToMainMenu}
-                    className="w-full md:w-auto px-6 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs md:text-sm transition-all shadow-lg shadow-cyan-950 flex items-center justify-center gap-2 active:scale-95 border border-cyan-400/30 cursor-pointer"
+                    className="w-full md:w-auto px-6 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs md:text-sm transition-all shadow-lg flex items-center justify-center gap-2 active:scale-95 border border-cyan-400/30 cursor-pointer"
                   >
                     <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
