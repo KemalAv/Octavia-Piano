@@ -70,13 +70,13 @@ export const getPianoPlaybackDurationMs = (
 // ---------------------------------------------------------------------------
 /**
  * Scale per strike speed (strikes per second). With 1/16 notes as the reference, BPM = strikes per second x 15:
- * 30 BPM = 2 -> x1.5, 90 BPM = 6 -> x1.0, 180 BPM = 12 -> x0.875. Between and beyond the points the scale
- * follows the log-log slope of the nearest segment (see scaleForSpeed). Piano and drum share this curve.
+ * 30 BPM = 2 -> x1.3, 90 BPM = 6 -> x1.0, 180 BPM = 12 -> x0.9. Between the points the scale follows
+ * the log-log slope of each segment and is clamped at the curve endpoints (x0.9 to x1.3). Piano and drum share this curve.
  */
 export const SPEED_CURVE: ReadonlyArray<readonly [number, number]> = [
-  [2, 1.5],
+  [2, 1.3],
   [6, 1.0],
-  [12, 0.875],
+  [12, 0.9],
 ];
 /** Drum mode uses the same curve as the piano. */
 export const DRUM_SPEED_CURVE: ReadonlyArray<readonly [number, number]> = SPEED_CURVE;
@@ -108,25 +108,21 @@ export const buildStrikeEvents = (notes: ReadonlyArray<{ timeMs: number }>): num
   return events;
 };
 
-/** Safety limits only; the curve itself is not clamped at the reference points. */
-export const SPEED_SCALE_LIMIT_MIN = 0.875;
-export const SPEED_SCALE_LIMIT_MAX = 2.0;
+/** Pure scale bounds matching the curve endpoints (x0.9 to x1.3). */
+export const SPEED_SCALE_LIMIT_MIN = 0.9;
+export const SPEED_SCALE_LIMIT_MAX = 1.3;
 
 /**
- * Scale for a strike speed (strikes per real second). The reference points of SPEED_CURVE are followed
- * exactly between them, and the curve continues beyond them with the same log-log slope as the nearest
- * segment, so slow playback (e.g. 40%) keeps widening the window and fast playback keeps tightening it.
+ * Scale for a strike speed (strikes per real second). Interpolates smoothly between the reference
+ * points of SPEED_CURVE on a log-log slope and clamps purely at the endpoints (x0.9 to x1.3).
  */
 export const scaleForSpeed = (speed: number, curve: ReadonlyArray<readonly [number, number]> = SPEED_CURVE): number => {
   const c = curve;
-  if (!(speed > 0)) return SPEED_SCALE_LIMIT_MAX;
+  if (!(speed > 0) || speed <= c[0][0]) return Math.min(SPEED_SCALE_LIMIT_MAX, c[0][1]);
+  if (speed >= c[c.length - 1][0]) return Math.max(SPEED_SCALE_LIMIT_MIN, c[c.length - 1][1]);
   const lnS = Math.log(speed);
   let i = 0;
-  if (speed <= c[0][0]) i = 0;
-  else if (speed >= c[c.length - 1][0]) i = c.length - 2;
-  else {
-    for (i = 0; i < c.length - 2 && speed > c[i + 1][0]; i++);
-  }
+  for (i = 0; i < c.length - 2 && speed > c[i + 1][0]; i++);
   const [x0, y0] = c[i];
   const [x1, y1] = c[i + 1];
   const slope = (Math.log(y1) - Math.log(y0)) / (Math.log(x1) - Math.log(x0));

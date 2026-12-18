@@ -5218,8 +5218,8 @@ const AppContent: React.FC = () => {
     } else if (finalSettings.waitMode === 'strict') {
       finalSettings.accuracyLevel = 3;
     } else {
-      // Non-stop mode (lenient, retical, autoplay, dsb): accuracy level = 5 (piano), 6 (drum)
-      finalSettings.accuracyLevel = finalSettings.instrumentMode === 'drum' ? 6 : 5;
+      // Non-stop mode (lenient, retical, autoplay, dsb): accuracy level = 5 (piano & drum)
+      finalSettings.accuracyLevel = 5;
     }
 
     setBackingTrackError(null);

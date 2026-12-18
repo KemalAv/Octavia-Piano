@@ -192,8 +192,8 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
         let noteToleranceMs: number;
 
         const isEffectivelyNonStop = selectedMode === 'retical' || selectedMode === 'autoplay' || (selectedMode === 'practice_lenient' && isNonStop);
-        // Drum: Lenient / Autoplay / Retical use level 6 (tighter); piano keeps 5. Strict stays 3.
-        const finalAccuracyLevel = selectedMode === 'practice_strict' ? 3 : (instrumentMode === 'drum' ? 6 : 5);
+        // Lenient / Autoplay / Retical use level 5 (piano & drum). Strict stays 3.
+        const finalAccuracyLevel = selectedMode === 'practice_strict' ? 3 : 5;
 
         const perfectWindow = 100 + (5 - finalAccuracyLevel) * 20;
         const goodWindow = perfectWindow * 2;
