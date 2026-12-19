@@ -561,28 +561,19 @@ function processHandAndAccidentals(
             && maxNoteDurationMs / maxAvailableMs <= 0.5
             && maxAvailableMs <= 0.55 * localMsPerQuarter && maxAvailableMs >= 0.2 * localMsPerQuarter; // 8ths and 16ths
         if (showOnlyMajorRests) {
-            // "Tidy Overlong Notes" mode trims overly long notes so they never overlap or tie across
-            // subsequent notes. Each note takes a clean single rhythmic value <= distance to the next note;
-            // any remaining gap becomes an explicit rest so measure beat totals stay exact.
+            // "Tidy Overlong Notes" keeps rests minimal by extending each note up to the next onset
+            // as a single clean note value (no ties). Only when the distance itself has no single
+            // written value (e.g. 2.5 or 1.25 beats) is the largest clean single value used plus an
+            // exact remaining rest so the bar's rhythm stays 100% accurate.
             durationForGroupMs = maxAvailableMs;
             const ioiQ = maxAvailableMs / localMsPerQuarter;
             const fitsSingle = ioiQ <= 0
                 || Object.keys(DURATION_TO_VEXFLOW).some(k => Math.abs(Number(k) - ioiQ) <= 0.06 * Math.max(1, Number(k)))
                 || isTripletLike(ioiQ) || ioiQ < 0.25 || ioiQ > 4.6;
             if (!fitsSingle) {
-                const playedQ = Math.min(maxNoteDurationMs / localMsPerQuarter, ioiQ);
-                const vPlayed = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= playedQ * 1.12 + 0.02 && d <= ioiQ + 0.01);
                 const vFit = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= ioiQ + 0.01);
-                const chosen = vPlayed ?? vFit;
-                if (chosen !== undefined && ioiQ - chosen >= 0.125) {
-                    durationForGroupMs = chosen * localMsPerQuarter;
-                }
-            } else if (ioiQ >= 0.5 && maxNoteDurationMs < maxAvailableMs * 0.55) {
-                // Respect genuinely short staccato/detached notes followed by a long silence (>= 0.5 beat gap)
-                const playedQ = maxNoteDurationMs / localMsPerQuarter;
-                const vPlayed = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= playedQ * 1.15 + 0.02 && d < ioiQ - 0.25);
-                if (vPlayed !== undefined && ioiQ - vPlayed >= 0.25) {
-                    durationForGroupMs = vPlayed * localMsPerQuarter;
+                if (vFit !== undefined && ioiQ - vFit >= 0.125) {
+                    durationForGroupMs = vFit * localMsPerQuarter;
                 }
             }
         } else if (isStaccato) {
