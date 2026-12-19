@@ -1948,11 +1948,40 @@ const AppContent: React.FC = () => {
   const majorVisualDurationByNoteId = useMemo(() => {
     const scaler = createNoteSpeedScaler(notesForGame, speedCurve);
     const flat = instrumentMode === "drum";
-    return new Map(notesForGame.map(note => [
-      note.noteId,
-      Math.min(note.durationMs, fixedHitboxMs * (flat ? 1 : scaler(note.timeMs, playbackTempoMultiplier))),
-    ]));
-  }, [fixedHitboxMs, notesForGame, playbackTempoMultiplier, instrumentMode]);
+    if (isMajorNotesForced) {
+      return new Map(notesForGame.map(note => [
+        note.noteId,
+        Math.min(note.durationMs, fixedHitboxMs * (flat ? 1 : scaler(note.timeMs, playbackTempoMultiplier))),
+      ]));
+    }
+    // Piano "Tidy Overlong Notes": trim overly long notes so they never overlap or extend past
+    // the next note in the same hand (skipping chord notes struck within 35 ms), and cap extreme sustains.
+    const map = new Map<string, number>();
+    const byHand: Record<'left' | 'right', typeof notesForGame> = { left: [], right: [] };
+    for (const n of notesForGame) {
+      if (n.hand === 'left') byHand.left.push(n);
+      else byHand.right.push(n);
+    }
+    for (const list of [byHand.left, byHand.right]) {
+      list.sort((a, b) => a.timeMs - b.timeMs);
+      for (let i = 0; i < list.length; i++) {
+        const cur = list[i];
+        let nextOnsetMs = Infinity;
+        for (let j = i + 1; j < list.length; j++) {
+          if (list[j].timeMs - cur.timeMs > 35) {
+            nextOnsetMs = list[j].timeMs;
+            break;
+          }
+        }
+        const gapTrimmed = Number.isFinite(nextOnsetMs)
+          ? Math.max(80, nextOnsetMs - cur.timeMs - 25)
+          : cur.durationMs;
+        const cleanDur = Math.min(cur.durationMs, gapTrimmed, VISUAL_NOTE_CAP_MS);
+        map.set(cur.noteId, Math.max(60, cleanDur));
+      }
+    }
+    return map;
+  }, [fixedHitboxMs, notesForGame, playbackTempoMultiplier, instrumentMode, isMajorNotesForced, speedCurve]);
   const majorVisualNotesForGame = useMemo(
     () =>
       tapOnlyMode
@@ -8736,6 +8765,7 @@ const AppContent: React.FC = () => {
                         lowDetailMode={lowDetailMode}
                         resolutionScale={resolutionScale}
                         showDynamics={showDynamics}
+                        chordSpans={chordSpans}
                         tempoEvents={tempoEvents}
                         playbackTempoMultiplier={playbackTempoMultiplier}
                       />
@@ -9808,6 +9838,7 @@ const AppContent: React.FC = () => {
                       instrumentMode={instrumentMode}
                       resolutionScale={resolutionScale}
                       showDynamics={showDynamics}
+                      chordSpans={chordSpans}
                       tempoEvents={tempoEvents}
                       playbackTempoMultiplier={playbackTempoMultiplier}
                     />
