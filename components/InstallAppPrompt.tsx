@@ -144,8 +144,6 @@ export const InstallAppPrompt: React.FC<InstallAppPromptProps> = ({ appLanguage 
     >
       <div className="relative overflow-hidden rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-cyan-500/40 p-4 shadow-[0_10px_35px_rgba(6,182,212,0.3)] ring-1 ring-white/10">
         {/* Glow ambient accent */}
-        <div className="absolute -top-12 -right-12 w-28 h-28 bg-cyan-500/20 rounded-full blur-2xl pointer-events-none" />
-        <div className="absolute -bottom-12 -left-12 w-28 h-28 bg-purple-600/20 rounded-full blur-2xl pointer-events-none" />
 
         {/* Close Button */}
         <button
@@ -165,7 +163,7 @@ export const InstallAppPrompt: React.FC<InstallAppPromptProps> = ({ appLanguage 
             <img
               src="/logo.png"
               alt="Octavia Logo"
-              className="w-12 h-12 rounded-xl object-contain bg-slate-950 p-1 border border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.4)]"
+              className="w-12 h-12 rounded-xl object-contain bg-slate-950 p-1 border border-cyan-400/50 shadow-md"
             />
             <span className="absolute -bottom-1 -right-1 flex h-3 w-3">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
@@ -219,7 +217,7 @@ export const InstallAppPrompt: React.FC<InstallAppPromptProps> = ({ appLanguage 
         <div className="mt-3.5 flex items-center gap-2">
           <button
             onClick={handleInstallClick}
-            className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(6,182,212,0.4)] active:scale-95 transition-all"
+            className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

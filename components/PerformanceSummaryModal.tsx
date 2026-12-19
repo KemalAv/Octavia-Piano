@@ -99,7 +99,7 @@ const PerformanceSummaryModal: React.FC<PerformanceSummaryProps> = ({ isVisible,
 
         <button
           onClick={onClose}
-          className="w-full bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-6 rounded-lg text-xl transition-all shadow-lg hover:shadow-cyan-500/30"
+          className="w-full bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-6 rounded-lg text-xl transition-all shadow-lg"
         >
           {t.continueBtn}
         </button>

@@ -88,7 +88,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
   if (loading) {
     return (
       <div className="fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-4">
-        <div className="flex items-center space-x-3 px-6 py-4 bg-slate-900/90 rounded-2xl shadow-[0_0_30px_rgba(34,211,238,0.2)] border border-cyan-500/30 text-cyan-400 font-semibold text-lg animate-pulse backdrop-blur-md">
+        <div className="flex items-center space-x-3 px-6 py-4 bg-slate-900/90 rounded-2xl shadow-md border border-cyan-500/30 text-cyan-400 font-semibold text-lg animate-pulse backdrop-blur-md">
           <svg className="animate-spin h-6 w-6 text-cyan-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -110,7 +110,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
             <img 
               src="/octavia.png" 
               alt="Octavia" 
-              className="h-12 w-auto object-contain drop-shadow-[0_0_15px_rgba(34,211,238,0.5)] transition-transform group-hover:scale-105" 
+              className="h-12 w-auto object-contain drop-shadow-md transition-transform group-hover:scale-105" 
             />
           </div>
           <div>
@@ -129,7 +129,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
             onClick={() => onInstrumentModeChange('piano')}
             className={`flex items-center gap-2 px-5 py-2 rounded-xl font-bold text-sm transition-all duration-200 ${
               instrumentMode === 'piano' 
-                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]' 
+                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md' 
                 : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -146,7 +146,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
             onClick={() => onInstrumentModeChange('drum')}
             className={`flex items-center gap-2 px-5 py-2 rounded-xl font-bold text-sm transition-all duration-200 ${
               instrumentMode === 'drum' 
-                ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-[0_0_15px_rgba(147,51,234,0.4)]' 
+                ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-md' 
                 : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -196,7 +196,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm border transition-all shadow-md active:scale-95 ${
               session 
                 ? 'bg-slate-800/90 text-slate-200 border-white/10 hover:border-cyan-400/50' 
-                : 'bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white border-orange-400/30 shadow-[0_0_15px_rgba(249,115,22,0.3)]'
+                : 'bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white border-orange-400/30 shadow-md'
             }`}
           >
             {/* User Avatar / Key SVG */}
@@ -238,7 +238,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
           <div 
             role="button"
             onClick={onPlay}
-            className="group relative bg-gradient-to-b from-cyan-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-cyan-500/30 hover:border-cyan-400 shadow-xl hover:shadow-[0_0_30px_rgba(6,182,212,0.3)] transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
+            className="group relative bg-gradient-to-b from-cyan-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-cyan-500/30 hover:border-cyan-400 shadow-xl hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
           >
             <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/10 rounded-full blur-2xl group-hover:bg-cyan-500/20 transition-all pointer-events-none" />
             <div>
@@ -302,7 +302,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
             <div 
               role="button"
               onClick={onLearnMode}
-              className="group relative bg-gradient-to-b from-purple-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-purple-500/30 hover:border-purple-400 shadow-xl hover:shadow-[0_0_30px_rgba(168,85,247,0.3)] transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
+              className="group relative bg-gradient-to-b from-purple-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-purple-500/30 hover:border-purple-400 shadow-xl hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
             >
               <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-2xl group-hover:bg-purple-500/20 transition-all pointer-events-none" />
               <div>
@@ -338,7 +338,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
           <div 
             role="button"
             onClick={onSocial}
-            className="group relative bg-gradient-to-b from-emerald-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-emerald-500/30 hover:border-emerald-400 shadow-xl hover:shadow-[0_0_30px_rgba(16,185,129,0.3)] transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
+            className="group relative bg-gradient-to-b from-emerald-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-emerald-500/30 hover:border-emerald-400 shadow-xl hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
           >
             <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl group-hover:bg-emerald-500/20 transition-all pointer-events-none" />
             <div>
@@ -377,7 +377,7 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
           <div 
             role="button"
             onClick={() => onNavigate('howToConnect')}
-            className="group relative bg-gradient-to-b from-amber-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-amber-500/30 hover:border-amber-400 shadow-xl hover:shadow-[0_0_30px_rgba(245,158,11,0.3)] transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
+            className="group relative bg-gradient-to-b from-amber-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-amber-500/30 hover:border-amber-400 shadow-xl hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
           >
             <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/10 rounded-full blur-2xl group-hover:bg-amber-500/20 transition-all pointer-events-none" />
             <div>

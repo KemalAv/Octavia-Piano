@@ -2,6 +2,7 @@
 import React, { useMemo, useEffect, useRef, useCallback, memo } from 'react';
 import { Renderer, Stave, StaveConnector, Glyph, Accidental } from 'vexflow';
 import { ActiveMidiNoteInfo, VexFlowRenderData, VexFlowNoteInfo, NoteFragment, NoteLabelType, QwertyLayout, TempoEvent, PedalEvent } from '../types';
+import type { ChordSpan } from '../chordDetection';
 import { USER_PLAY_COLOR, PLAY_LINE_THICKNESS_PX, VISUAL_NOTE_CAP_MS, QWERTY_MINI_KEYBOARD_MAPPING, MIRP_KEYBOARD_MAPPING, KEY_CODES_TO_DISPLAY } from '../constants';
 import { SHARP_KEYS, FLAT_KEYS, NEUTRAL_KEYS, ENHARMONIC_MAP_TO_SHARP, ENHARMONIC_MAP_TO_FLAT, formatKeySignatureForDisplay, darkenHex, getDynamicFromVelocity, getOptimalKeyTranspose } from '../utils';
 
@@ -42,6 +43,7 @@ interface HorizontalNotesViewProps {
   onSeek?: (timeMs: number) => void;
   resolutionScale?: number;
   showDynamics?: boolean;
+  chordSpans?: ChordSpan[];
   pedalEvents?: PedalEvent[];
   tempoEvents?: TempoEvent[];
   playbackTempoMultiplier?: number;
@@ -291,7 +293,8 @@ const drawSignatureChange = (
   keySignature?: string,
   timeSignature?: { numerator: number; denominator: number },
   cancelKeySignature?: string,
-  clefSize: 'default' | 'small' = 'default'
+  clefSize: 'default' | 'small' = 'default',
+  activeClefForLayout?: 'treble' | 'bass' | 'percussion'
 ) => {
   // If nothing to draw, return
   if (!clefType && !keySignature && !timeSignature) return;
@@ -313,6 +316,8 @@ const drawSignatureChange = (
       stave.addClef(clefType, clefSize);
     } else if (clefType) {
       stave.setClef(clefType);
+    } else if (activeClefForLayout) {
+      stave.setClef(activeClefForLayout);
     }
     if (keySignature) {
       stave.addKeySignature(keySignature, cancelKeySignature);
@@ -404,6 +409,7 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
   onSeek,
   resolutionScale = 1.0,
   showDynamics = false,
+  chordSpans,
   pedalEvents,
   tempoEvents,
   playbackTempoMultiplier = 1.0
@@ -499,6 +505,45 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
 
     return events;
   }, [vexFlowData, activeBpmForDisplay]);
+
+  // Hairpins (crescendo < / diminuendo >) matching VexFlowSheetMusicView when dynamics are shown
+  const hairpinEvents = useMemo(() => {
+    const out: { startMs: number; endMs: number; type: 'cresc' | 'dim' }[] = [];
+    if (!vexFlowData || !vexFlowData.fragments || dynamicEvents.length < 2) return out;
+    const pts = vexFlowData.fragments
+      .filter(f => f.velocity !== undefined && f.velocity > 0)
+      .map(f => ({ t: f.timeMs, v: f.velocity }))
+      .sort((a, b) => a.t - b.t);
+    const n = pts.length;
+    if (n < 4) return out;
+    const sm = new Float32Array(n);
+    let lo = 0, hi = 0, sum = 0;
+    for (let i = 0; i < n; i++) {
+      while (hi < n && pts[hi].t <= pts[i].t + 1200) sum += pts[hi++].v;
+      while (lo < hi && pts[lo].t < pts[i].t - 1200) sum -= pts[lo++].v;
+      sm[i] = sum / Math.max(1, hi - lo);
+    }
+    const ORDER: Record<string, number> = { ppp: 0, pp: 1, p: 2, mp: 3, mf: 4, f: 5, ff: 6, fff: 7 };
+    for (let k = 1; k < dynamicEvents.length; k++) {
+      const a = dynamicEvents[k - 1];
+      const b = dynamicEvents[k];
+      const dir = Math.sign((ORDER[b.dynamicMark] ?? 0) - (ORDER[a.dynamicMark] ?? 0));
+      if (!dir) continue;
+      let j = -1;
+      for (let i = 0; i < n && pts[i].t <= b.timeMs; i++) j = i;
+      if (j < 0) continue;
+      let start = j;
+      while (start - 1 >= 0 && pts[start - 1].t >= a.timeMs && (dir > 0 ? sm[start - 1] <= sm[start] + 0.004 : sm[start - 1] >= sm[start] - 0.004)) start--;
+      const from = Math.max(pts[start].t, a.timeMs + 300, b.timeMs - 5000);
+      let fromIdx = start;
+      while (fromIdx < j && pts[fromIdx].t < from) fromIdx++;
+      const change = dir * (sm[j] - sm[fromIdx]);
+      if (b.timeMs - from >= 1000 && change >= 0.05) {
+        out.push({ startMs: from, endMs: b.timeMs - 60, type: dir > 0 ? 'cresc' : 'dim' });
+      }
+    }
+    return out;
+  }, [vexFlowData, dynamicEvents]);
 
   // Tempo Events per Beat:
   // Cukup per BEAT saja jika ada perubahan tempo nyata!
@@ -761,7 +806,9 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
               measure.isClefChangeRH ? measure.newClefRH : undefined,
               measure.isKeySigChange ? measure.activeKeySignature : undefined,
               measure.isTimeSigChange ? measure.effectiveTimeSignature : undefined,
-              measure.isKeySigChange ? measure.previousKeySignature : undefined
+              measure.isKeySigChange ? measure.previousKeySignature : undefined,
+              'default',
+              measure.effectiveClefRH || 'treble'
             );
           }
 
@@ -787,7 +834,9 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
               measure.isClefChangeLH ? measure.newClefLH : undefined,
               measure.isKeySigChange ? measure.activeKeySignature : undefined,
               measure.isTimeSigChange ? measure.effectiveTimeSignature : undefined,
-              measure.isKeySigChange ? measure.previousKeySignature : undefined
+              measure.isKeySigChange ? measure.previousKeySignature : undefined,
+              'default',
+              measure.effectiveClefLH || 'bass'
             );
           }
         }
@@ -858,6 +907,21 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
         }
       }
 
+      // 2a-3. Measure Numbers above barlines
+      ctx.save();
+      ctx.fillStyle = '#64748b';
+      ctx.font = 'italic 600 11px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      for (let idx = 0; idx < measures.length; idx++) {
+        const m = measures[idx];
+        const mLeft = (((m.startTimeMs - firstMeasureStartTime) * pixelsPerMillisecond) + HORIZONTAL_PADDING) | 0;
+        if (mLeft + contentStartX >= SIDEBAR_WIDTH - 40 && mLeft + contentStartX <= width + 40) {
+          ctx.fillText(String(idx + 1), mLeft + 3, trebleTop - 6);
+        }
+      }
+      ctx.restore();
+
       // 2b. Draw Tempo Markings per Beat
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 13px sans-serif';
@@ -867,8 +931,35 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
         const te = effectiveTempoEvents[i];
         const tempoX = (((te.timeMs - firstMeasureStartTime) * pixelsPerMillisecond) + HORIZONTAL_PADDING) | 0;
         if (tempoX + contentStartX >= -120 && tempoX + contentStartX <= width + 120) {
-          ctx.fillText(`♩ = ${te.bpm}`, tempoX + 2, topStaveYOffset - 12);
+          ctx.fillText(`♩ = ${te.bpm}`, tempoX + 2, topStaveYOffset - 26);
         }
+      }
+
+      // 2b-1. Chord Symbols above the treble staff (matching VexFlowSheetMusicView)
+      if (!isDrum && chordSpans && chordSpans.length > 0) {
+        ctx.save();
+        ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        const chordY = Math.max(18, trebleTop - 16);
+        let lastLabel: string | null = null;
+        let lastDrawnX = -1e9;
+        for (let i = 0; i < chordSpans.length; i++) {
+          const sp = chordSpans[i];
+          if (!sp.label || sp.label === lastLabel) continue;
+          const cx = (((sp.startMs - firstMeasureStartTime) * pixelsPerMillisecond) + HORIZONTAL_PADDING) | 0;
+          lastLabel = sp.label;
+          if (cx + contentStartX < SIDEBAR_WIDTH - 60 || cx + contentStartX > width + 80) continue;
+          const minGap = 24 + sp.label.length * 8;
+          if (cx < lastDrawnX + minGap) continue;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3.5;
+          ctx.strokeText(sp.label, cx, chordY);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillText(sp.label, cx, chordY);
+          lastDrawnX = cx;
+        }
+        ctx.restore();
       }
 
       // 2b-2. Traditional Sheet Music Dynamics per Beat: Centered at C4 Middle C level between staves
@@ -887,6 +978,32 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
           if (dynX + contentStartX >= -120 && dynX + contentStartX <= width + 120) {
             ctx.fillText(de.dynamicMark, dynX + 2, dynamicY);
           }
+        }
+
+        // Hairpins (< crescendo / > diminuendo) between staves
+        if (!isDrum && hairpinEvents.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.4;
+          const halfH = 6;
+          for (const h of hairpinEvents) {
+            let x1 = (((h.startMs - firstMeasureStartTime) * pixelsPerMillisecond) + HORIZONTAL_PADDING) | 0;
+            let x2 = (((h.endMs - firstMeasureStartTime) * pixelsPerMillisecond) + HORIZONTAL_PADDING) | 0;
+            if (x2 + contentStartX < SIDEBAR_WIDTH || x1 + contentStartX > width) continue;
+            if (x2 - x1 < 22) continue;
+            ctx.beginPath();
+            if (h.type === 'cresc') {
+              ctx.moveTo(x2, dynamicY - halfH);
+              ctx.lineTo(x1, dynamicY);
+              ctx.lineTo(x2, dynamicY + halfH);
+            } else {
+              ctx.moveTo(x1, dynamicY - halfH);
+              ctx.lineTo(x2, dynamicY);
+              ctx.lineTo(x1, dynamicY + halfH);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
         }
       }
 
@@ -1147,6 +1264,28 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
             ctx.fillText(label, (xPos + noteWidth / 2) | 0, yPos);
           }
 
+          // 5. Articulations (staccato / accent) when dynamics are enabled
+          if (showDynamics && !isDrum && vn && vn.articulations && vn.articulations.length > 0 && idx === 0) {
+            const artX = (xPos + Math.min(noteWidth * 0.5, 8)) | 0;
+            let artY = (barY - 6) | 0;
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = '#0f172a';
+            if (vn.articulations.includes('staccato')) {
+              ctx.beginPath();
+              ctx.arc(artX, artY, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+              artY -= 8;
+            }
+            if (vn.articulations.includes('accent')) {
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.moveTo(artX - 5, artY - 3);
+              ctx.lineTo(artX + 5, artY);
+              ctx.lineTo(artX - 5, artY + 3);
+              ctx.stroke();
+            }
+          }
+
           ctx.restore();
         }
       } else if (notesGroupedByTimeAndHand) {
@@ -1335,8 +1474,11 @@ const HorizontalNotesView: React.FC<HorizontalNotesViewProps> = React.memo(({
     isDrum,
     originalNoteToVexMap,
     showDynamics,
+    chordSpans,
     dynamicEvents,
-    pedalSpans
+    hairpinEvents,
+    pedalSpans,
+    effectiveTempoEvents
   ]);
 
   // Interactivity for seeking

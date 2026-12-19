@@ -1121,7 +1121,7 @@ export const Settings: React.FC<SettingsProps> = (props) => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
                   {localDrumMapping.map(pad => (
-                    <div key={pad.id} className={`flex flex-col p-3 rounded-lg border transition-all duration-200 ${mappingPadId === pad.id ? 'bg-cyan-900/40 border-cyan-500 shadow-[0_0_15px_rgba(6,182,212,0.4)] ring-1 ring-cyan-400' : 'bg-slate-800/50 border-slate-700 hover:border-slate-600'}`}>
+                    <div key={pad.id} className={`flex flex-col p-3 rounded-lg border transition-all duration-200 ${mappingPadId === pad.id ? 'bg-cyan-900/40 border-cyan-500 shadow-md ring-1 ring-cyan-400' : 'bg-slate-800/50 border-slate-700 hover:border-slate-600'}`}>
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex flex-col">
                           <span className="text-[11px] font-bold text-slate-100 uppercase tracking-wider">{pad.name}</span>
@@ -1129,7 +1129,7 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                         </div>
                         <button 
                           onClick={() => setMappingPadId(mappingPadId === pad.id ? null : pad.id)}
-                          className={`h-8 px-4 rounded font-bold text-[10px] transition-all transform active:scale-95 ${mappingPadId === pad.id ? 'bg-amber-500 text-white animate-pulse shadow-lg shadow-amber-900/40' : 'bg-slate-700 hover:bg-slate-600 text-slate-100 shadow-sm border border-slate-600'}`}
+                          className={`h-8 px-4 rounded font-bold text-[10px] transition-all transform active:scale-95 ${mappingPadId === pad.id ? 'bg-amber-500 text-white animate-pulse shadow-lg' : 'bg-slate-700 hover:bg-slate-600 text-slate-100 shadow-sm border border-slate-600'}`}
                         >
                           {mappingPadId === pad.id ? t.hitDrumBtn : t.mapBtn}
                         </button>
@@ -1612,7 +1612,7 @@ export const Settings: React.FC<SettingsProps> = (props) => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
                   {localDrumMapping.map(pad => (
-                    <div key={pad.id} className={`flex flex-col p-3 rounded-lg border transition-all duration-200 ${mappingPadId === pad.id ? 'bg-cyan-900/40 border-cyan-500 shadow-[0_0_15px_rgba(6,182,212,0.4)] ring-1 ring-cyan-400' : 'bg-slate-800/50 border-slate-700 hover:border-slate-600'}`}>
+                    <div key={pad.id} className={`flex flex-col p-3 rounded-lg border transition-all duration-200 ${mappingPadId === pad.id ? 'bg-cyan-900/40 border-cyan-500 shadow-md ring-1 ring-cyan-400' : 'bg-slate-800/50 border-slate-700 hover:border-slate-600'}`}>
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex flex-col">
                           <span className="text-[11px] font-bold text-slate-100 uppercase tracking-wider">{pad.name}</span>
@@ -1620,7 +1620,7 @@ export const Settings: React.FC<SettingsProps> = (props) => {
                         </div>
                         <button 
                           onClick={() => setMappingPadId(mappingPadId === pad.id ? null : pad.id)}
-                          className={`h-8 px-4 rounded font-bold text-[10px] transition-all transform active:scale-95 ${mappingPadId === pad.id ? 'bg-amber-500 text-white animate-pulse shadow-lg shadow-amber-900/40' : 'bg-slate-700 hover:bg-slate-600 text-slate-100 shadow-sm border border-slate-600'}`}
+                          className={`h-8 px-4 rounded font-bold text-[10px] transition-all transform active:scale-95 ${mappingPadId === pad.id ? 'bg-amber-500 text-white animate-pulse shadow-lg' : 'bg-slate-700 hover:bg-slate-600 text-slate-100 shadow-sm border border-slate-600'}`}
                         >
                           {mappingPadId === pad.id ? t.hitDrumBtn : t.mapBtn}
                         </button>

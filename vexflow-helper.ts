@@ -23,10 +23,10 @@ const OCTAVA_8VA_THRESHOLD_MIDI = 93;  // A6+ (4+ ledger lines above treble staf
 const OCTAVA_8VB_THRESHOLD_MIDI = 28;  // E1 or lower (4+ ledger lines below bass staff, truly extreme)
 const OCTAVA_THRESHOLD_RATIO = 0.75;
 
-// Clef extreme thresholds (only switch when forced: 4+ ledger lines or extreme leap between adjacent notes)
-const CLEF_CHANGE_DEEP_BASS_MIDI = 48;   // C3 or lower (requires 4 ledger lines below treble staff)
-const CLEF_CHANGE_HIGH_TREBLE_MIDI = 72;  // C5 or higher (requires 4 ledger lines above bass staff)
-const EXTREME_LEAP_SEMITONES = 19;        // Octave + fifth or wider extreme leap between adjacent notes
+// Musical clef thresholds with hysteresis (avoids excessive ledger lines without flickering around Middle C)
+const CLEF_CHANGE_DEEP_BASS_MIDI = 52;   // E3 or lower (3+ ledger lines below treble staff)
+const CLEF_CHANGE_HIGH_TREBLE_MIDI = 65; // F4 or higher (2.5-3+ ledger lines above bass staff)
+const EXTREME_LEAP_SEMITONES = 15;       // Wide leap threshold for responsive clef switching
 
 const DURATION_MATCH_TOLERANCE = 0.01; // Reduced from 0.0625 to support up to 128th notes
 const SNAP_TOLERANCE = 0.1; // Wider tolerance for identifying potential VexFlow durations (e.g., dotted notes)
@@ -561,18 +561,20 @@ function processHandAndAccidentals(
             && maxNoteDurationMs / maxAvailableMs <= 0.5
             && maxAvailableMs <= 0.55 * localMsPerQuarter && maxAvailableMs >= 0.2 * localMsPerQuarter; // 8ths and 16ths
         if (showOnlyMajorRests) {
+            // "Tidy Overlong Notes" keeps rests minimal by extending each note up to the next onset
+            // as a single clean note value (no ties). Only when the distance itself has no single
+            // written value (e.g. 2.5 or 1.25 beats) is the largest clean single value used plus an
+            // exact remaining rest so the bar's rhythm stays 100% accurate.
             durationForGroupMs = maxAvailableMs;
-            // "Tidy" mode writes every note up to the next one as a single value, with no ties. A distance
-            // with no single value (2.5 beats, 1.25 ...) is not rounded to a wrong note length: the note
-            // keeps the length it was actually played (a half note) and the rest of the way is a rest.
             const ioiQ = maxAvailableMs / localMsPerQuarter;
             const fitsSingle = ioiQ <= 0
                 || Object.keys(DURATION_TO_VEXFLOW).some(k => Math.abs(Number(k) - ioiQ) <= 0.06 * Math.max(1, Number(k)))
-                || isTripletLike(ioiQ) || ioiQ < 0.3 || ioiQ > 4.6;
+                || isTripletLike(ioiQ) || ioiQ < 0.25 || ioiQ > 4.6;
             if (!fitsSingle) {
-                const playedQ = maxNoteDurationMs / localMsPerQuarter;
-                const v = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= playedQ * 1.12 + 0.02 && d <= ioiQ + 0.01);
-                if (v !== undefined && ioiQ - v >= 0.25) durationForGroupMs = v * localMsPerQuarter;
+                const vFit = STANDARD_NON_TRIPLET_DURATIONS.find(d => d <= ioiQ + 0.01);
+                if (vFit !== undefined && ioiQ - vFit >= 0.125) {
+                    durationForGroupMs = vFit * localMsPerQuarter;
+                }
             }
         } else if (isStaccato) {
             durationForGroupMs = maxAvailableMs;
@@ -634,6 +636,34 @@ function processHandAndAccidentals(
 
     const finalVexNotes: VexFlowNoteInfo[] = [];
     let currentClef: 'treble' | 'bass' | 'percussion' = effectiveClef;
+    // Measure-level clef lookahead with hysteresis: if the whole measure sits clearly in the other clef's
+    // register, switch cleanly at the start of the measure instead of waiting for a single extreme note.
+    if (instrumentMode === 'piano' && handFragments.length > 0) {
+        const mMin = Math.min(...handFragments.map(f => f.midi));
+        const mMax = Math.max(...handFragments.map(f => f.midi));
+        const mAvg = handFragments.reduce((s, f) => s + f.midi, 0) / handFragments.length;
+        if (hand === 'left') {
+            if (currentClef === 'bass') {
+                if ((mMin >= 60 && mMax >= 65) || (mAvg >= 64 && mMin >= 57)) {
+                    currentClef = 'treble';
+                }
+            } else if (currentClef === 'treble') {
+                if (mMax <= 57 || (mAvg <= 56 && mMax <= 61) || (mMin <= 50 && mMax <= 60)) {
+                    currentClef = 'bass';
+                }
+            }
+        } else {
+            if (currentClef === 'treble') {
+                if ((mMax <= 55 && mMin <= 50) || (mAvg <= 53 && mMax <= 59)) {
+                    currentClef = 'bass';
+                }
+            } else if (currentClef === 'bass') {
+                if (mMin >= 60 || (mAvg >= 62 && mMin >= 57) || (mMax >= 67 && mMin >= 58)) {
+                    currentClef = 'treble';
+                }
+            }
+        }
+    }
     let lastMidiInHand: number | null = null;
 
     const tupletPlan = planTuplets(finalFilteredTimelineEvents, measureStartTime, getBpmAtTime);
@@ -660,11 +690,11 @@ function processHandAndAccidentals(
         const tupletScale = tupletAssign ? tupletAssign.m / tupletAssign.n : 1;
         if (tupletAssign) tupletMeta.set(tupletAssign.groupId, { n: tupletAssign.n, m: tupletAssign.m });
 
-        // When showOnlyMajorRests is enabled, never split a note into multiple tied notes;
-        // determine note length as a single note directly from the beat distance between notes.
+        // When showOnlyMajorRests is enabled, never split a NOTE into multiple tied notes;
+        // rests are still decomposed normally so measure beat totals remain exact.
         let decomposedDurations = tupletAssign
             ? decomposeDuration(tupletAssign.notatedQuarters)
-            : showOnlyMajorRests
+            : (showOnlyMajorRests && event.type === 'note')
                 ? [getSingleDurationFromBeats(durationQuarters)]
                 : decomposeDuration(durationQuarters, exactBar);
 
@@ -673,6 +703,12 @@ function processHandAndAccidentals(
         // one, otherwise shortened, with the rest of its time written as a rest. Ties are kept
         // only across barlines.
         let restAfterQuarters = 0;
+        if (event.type === 'note' && showOnlyMajorRests && !tupletAssign && decomposedDurations.length === 1 && decomposedDurations[0]) {
+            const singleVal = getDurationValue(decomposedDurations[0]);
+            if (durationQuarters - singleVal >= 0.125) {
+                restAfterQuarters = durationQuarters - singleVal;
+            }
+        }
         const crossesBar = event.type === 'note' && (event.notesAtTime || []).some(n => !!n.isTieStart); // the tie to the next bar stays
         const mainIsTriplet = !!decomposedDurations[0]?.isTriplet;
         if (event.type === 'note' && !tupletAssign && !showOnlyMajorRests && !crossesBar && !mainIsTriplet && decomposedDurations.length > 1) {
@@ -759,21 +795,21 @@ function processHandAndAccidentals(
                 if (instrumentMode === 'piano') {
                     if (hand === 'right') {
                         if (currentClef === 'treble') {
-                            if (currentMaxMidi < CLEF_CHANGE_DEEP_BASS_MIDI || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi < 52)) {
+                            if (currentMaxMidi <= CLEF_CHANGE_DEEP_BASS_MIDI || (currentMaxMidi <= 55 && currentMinMidi <= 47) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi <= 55)) {
                                 currentClef = 'bass';
                             }
                         } else if (currentClef === 'bass') {
-                            if (currentMinMidi >= 64 || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi >= 60)) {
+                            if (currentMinMidi >= 62 || (currentMaxMidi >= 67 && currentMinMidi >= 59) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi >= 60)) {
                                 currentClef = 'treble';
                             }
                         }
                     } else {
                         if (currentClef === 'bass') {
-                            if (currentMinMidi > CLEF_CHANGE_HIGH_TREBLE_MIDI || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi > 69)) {
+                            if (currentMinMidi >= CLEF_CHANGE_HIGH_TREBLE_MIDI || (currentMinMidi >= 60 && currentMaxMidi >= 69) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi >= 64)) {
                                 currentClef = 'treble';
                             }
                         } else if (currentClef === 'treble') {
-                            if (currentMaxMidi <= 57 || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi <= 60)) {
+                            if (currentMaxMidi <= 55 || (currentMinMidi <= 50 && currentMaxMidi <= 60) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi <= 57)) {
                                 currentClef = 'bass';
                             }
                         }
@@ -1179,7 +1215,7 @@ export const getVexFlowRenderData = (
     const preparedFragments = quantizedFragments.map(f => {
         const bpmVal = getBpmAtTime(f.timeMs);
         const eighthMs = (60000 / bpmVal) / 2;
-        let effectiveDur = effectiveShowOnlyMajorRests ? Math.min(f.durationMs, eighthMs) : f.durationMs;
+        let effectiveDur = instrumentMode === 'drum' ? Math.min(f.durationMs, eighthMs) : f.durationMs;
         // A note that only spills over the next barline by a hair (less than a 32nd: a grace
         // note held a moment too long) ends at the barline: a tie to a sliver too short to be
         // written would be a tie with no end.
@@ -1288,28 +1324,7 @@ export const getVexFlowRenderData = (
 
         const fragmentsInMeasure = getMeasureFragments(measureStartTime, measureEndTime);
 
-        // Smart hand separation for grand staff piano sheet music:
-        if (instrumentMode === 'piano' && runningClefRH === 'treble') {
-            const timeGroups = new Map<number, NoteFragment[]>();
-            fragmentsInMeasure.forEach(f => {
-                if (!timeGroups.has(f.timeMs)) timeGroups.set(f.timeMs, []);
-                timeGroups.get(f.timeMs)!.push(f);
-            });
-
-            timeGroups.forEach(notesAtTime => {
-                const rhAtTime = notesAtTime.filter(n => n.hand === 'right');
-                if (rhAtTime.length > 1) {
-                    const maxMidi = Math.max(...rhAtTime.map(n => n.midi));
-                    rhAtTime.forEach(n => {
-                        if ((maxMidi - n.midi > 16 && n.midi < MIDDLE_C_MIDI) || n.midi < 48) {
-                            n.hand = 'left';
-                        }
-                    });
-                } else if (rhAtTime.length === 1 && rhAtTime[0].midi < 48) {
-                    rhAtTime[0].hand = 'left';
-                }
-            });
-        }
+        // Hand assignment is governed by handAssignment.ts (no conflicting post-hoc hand override).
 
         const getFragmentsForHand = (h: 'left' | 'right') => {
             return fragmentsInMeasure.filter(f => f.hand === h);

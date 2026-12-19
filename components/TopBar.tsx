@@ -172,7 +172,7 @@ const HpMeter = ({ hp }: { hp: number }) => {
         <div
           className={`h-full rounded-full transition-all duration-150 ease-out ${
             hp <= 25
-              ? "bg-gradient-to-r from-red-600 to-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
+              ? "bg-gradient-to-r from-red-600 to-rose-500 shadow-md"
               : hp <= 60
               ? "bg-gradient-to-r from-amber-500 to-yellow-400"
               : "bg-gradient-to-r from-emerald-500 to-cyan-400"
@@ -320,7 +320,7 @@ const TopBar: React.FC<TopBarProps> = memo((props) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-4 bg-slate-800/80 rounded-xl p-2 border border-cyan-500/30 shadow-[0_0_20px_rgba(6,182,212,0.15)]">
+        <div className="flex items-center gap-4 bg-slate-800/80 rounded-xl p-2 border border-cyan-500/30 shadow-md">
            <div className="flex flex-col items-center mr-4">
               <span className="text-[10px] font-bold uppercase text-slate-400 tracking-widest leading-none mb-1">{t.midiStatusLabel}</span>
               <div className="flex items-center gap-2">
@@ -350,7 +350,7 @@ const TopBar: React.FC<TopBarProps> = memo((props) => {
               <div className="flex flex-col items-center justify-center min-w-[150px] bg-black/40 rounded-lg p-2 border border-cyan-500/20">
                   <span className="text-[10px] font-bold uppercase text-cyan-400 tracking-widest leading-none mb-1">{t.globalMsOffset}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-3xl font-black tabular-nums text-white drop-shadow-[0_0_10px_rgba(255,255,255,0.3)]">
+                    <span className="text-3xl font-black tabular-nums text-white drop-shadow-md">
                         {userAudioSyncOffset > 0 ? `+${userAudioSyncOffset}` : userAudioSyncOffset}
                     </span>
                     <span className="text-xs font-bold text-slate-500 self-end mb-1">ms</span>
@@ -525,7 +525,7 @@ const TopBar: React.FC<TopBarProps> = memo((props) => {
                   {showSaveButton && onSaveRecording && (
                       <button
                           onClick={onSaveRecording}
-                          className={`${iconButtonStyles} bg-emerald-600 hover:bg-emerald-500 text-white h-10 px-4 gap-2 shadow-emerald-500/20`}
+                          className={`${iconButtonStyles} bg-emerald-600 hover:bg-emerald-500 text-white h-10 px-4 gap-2`}
                           title={t.downloadRecordingAsMidi}
                       >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>

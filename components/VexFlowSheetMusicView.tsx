@@ -660,7 +660,7 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
       }
 
       const accidentalExtra = (item.measure.isClefChangeRH || item.measure.isClefChangeLH ? 35 : 0) +
-        (item.measure.isKeySigChange ? 30 : 0) +
+        (item.measure.isKeySigChange ? 60 : 0) +
         (item.measure.isTimeSigChange ? 30 : 0);
       const measured = measuredMinWidthRef.current.get(item.measure) || 0;
       // Once VexFlow has reported the real minimum width of a measure, that is what the layout uses, so
@@ -945,9 +945,12 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
           treble.addClef(measure.effectiveClefRH || 'treble');
           if (bass) bass.addClef(measure.effectiveClefLH || 'bass');
 
-          // Key signature (if not C major / Am)
+          // Key signature (with courtesy naturals when flats/sharps are cancelled at system start)
           const activeKey = activeMeasureKey;
-          if (activeKey && activeKey !== 'C' && activeKey !== 'Am') {
+          if (measure.isKeySigChange && activeKey) {
+            treble.addKeySignature(activeKey, measure.previousKeySignature);
+            if (bass) bass.addKeySignature(activeKey, measure.previousKeySignature);
+          } else if (activeKey && activeKey !== 'C' && activeKey !== 'Am') {
             treble.addKeySignature(activeKey);
             if (bass) bass.addKeySignature(activeKey);
           }
@@ -968,8 +971,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
             bass.addClef(measure.effectiveClefLH);
           }
           if (measure.isKeySigChange && measure.activeKeySignature) {
-            treble.addKeySignature(measure.activeKeySignature);
-            if (bass) bass.addKeySignature(measure.activeKeySignature);
+            treble.addKeySignature(measure.activeKeySignature, measure.previousKeySignature);
+            if (bass) bass.addKeySignature(measure.activeKeySignature, measure.previousKeySignature);
           }
           if (measure.isTimeSigChange && measure.effectiveTimeSignature) {
             const ts = measure.effectiveTimeSignature;

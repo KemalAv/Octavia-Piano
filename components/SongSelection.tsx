@@ -219,7 +219,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
             onClick={() => setActiveTab('online')}
             className={`flex-1 md:flex-initial flex items-center justify-center gap-2 px-5 py-2 rounded-xl font-bold text-xs md:text-sm transition-all duration-200 ${
               activeTab === 'online'
-                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]'
+                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -236,7 +236,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
             onClick={() => setActiveTab('local')}
             className={`flex-1 md:flex-initial flex items-center justify-center gap-2 px-5 py-2 rounded-xl font-bold text-xs md:text-sm transition-all duration-200 ${
               activeTab === 'local'
-                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-[0_0_15px_rgba(6,182,212,0.4)]'
+                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -251,7 +251,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
             onClick={() => setActiveTab('freeplay')}
             className={`flex-1 md:flex-initial flex items-center justify-center gap-2 px-5 py-2 rounded-xl font-bold text-xs md:text-sm transition-all duration-200 ${
               activeTab === 'freeplay'
-                ? 'bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-[0_0_15px_rgba(139,92,246,0.4)]'
+                ? 'bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -367,7 +367,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
 
               <label
                 htmlFor="song-selection-file-input"
-                className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold py-3.5 px-8 rounded-2xl cursor-pointer transition-all shadow-[0_0_20px_rgba(6,182,212,0.3)] hover:scale-105 active:scale-95 text-base flex items-center gap-2 mb-4"
+                className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold py-3.5 px-8 rounded-2xl cursor-pointer transition-all shadow-md hover:scale-105 active:scale-95 text-base flex items-center gap-2 mb-4"
                 role="button"
               >
                 <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -412,7 +412,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
 
               <button
                 onClick={onStartFreePlay}
-                className="bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white font-bold py-4 px-10 rounded-2xl transition-all shadow-[0_0_25px_rgba(139,92,246,0.4)] hover:scale-105 active:scale-95 text-lg inline-flex items-center gap-2"
+                className="bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white font-bold py-4 px-10 rounded-2xl transition-all shadow-md hover:scale-105 active:scale-95 text-lg inline-flex items-center gap-2"
               >
                 <span>{t.launchFreePlay}</span>
                 <svg className="w-5 h-5 fill-current" viewBox="0 0 20 20">
@@ -427,7 +427,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
 
       {/* Floating / Sticky Ready Song Bar */}
       {loadedSongName && !showLoading && (
-        <aside aria-label="Loaded Song" className="max-w-7xl w-full mx-auto mt-2 p-3 md:p-4 rounded-2xl bg-slate-900/95 border border-cyan-500/40 shadow-[0_0_25px_rgba(6,182,212,0.25)] flex flex-col md:flex-row items-center justify-between gap-4 backdrop-blur-md flex-shrink-0 animate-fadeIn">
+        <aside aria-label="Loaded Song" className="max-w-7xl w-full mx-auto mt-2 p-3 md:p-4 rounded-2xl bg-slate-900/95 border border-cyan-500/40 shadow-md flex flex-col md:flex-row items-center justify-between gap-4 backdrop-blur-md flex-shrink-0 animate-fadeIn">
           
           {/* Song Info */}
           <div className="flex items-center gap-3 min-w-0 w-full md:w-auto">
@@ -469,7 +469,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
 
             <button
               onClick={onSongSelected}
-              className="flex-grow md:flex-initial bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black py-3 px-8 rounded-xl shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all hover:scale-105 active:scale-95 text-sm flex items-center justify-center gap-2"
+              className="flex-grow md:flex-initial bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black py-3 px-8 rounded-xl shadow-md transition-all hover:scale-105 active:scale-95 text-sm flex items-center justify-center gap-2"
             >
               <span>{t.selectAndPlay}</span>
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -508,7 +508,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.title} ({t.optionalLabel})
+                    {t.title}
                   </label>
                   <input
                     type="text"
@@ -520,7 +520,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.artist} ({t.optionalLabel})
+                    {t.artist}
                   </label>
                   <input
                     type="text"
@@ -535,7 +535,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.arranger} ({t.optionalLabel})
+                    {t.arranger}
                   </label>
                   <input
                     type="text"
@@ -547,7 +547,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.youtubeBackingLabel} ({t.optionalLabel})
+                    {t.youtubeBackingLabel}
                   </label>
                   <input
                     type="url"
@@ -555,7 +555,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
                     onChange={e => setLocalImportMidiLink(e.target.value)}
                     placeholder="https://youtube.com/watch?v=..."
                     className="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white focus:ring-2 focus:ring-cyan-500 outline-none text-sm"
-                    maxLength={300}
+                    maxLength={100}
                   />
                 </div>
               </div>
@@ -563,7 +563,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.audioOffsetLabel} ({t.optionalLabel})
+                    {t.audioOffsetLabel}
                   </label>
                   <input
                     type="number"
@@ -576,7 +576,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {t.backgroundUrlLabel} ({t.optionalLabel})
+                    {t.backgroundUrlLabel}
                   </label>
                   <input
                     type="url"
@@ -601,7 +601,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white rounded-xl font-bold shadow-md shadow-cyan-500/20 transition-all text-sm"
+                  className="px-6 py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white rounded-xl font-bold shadow-md transition-all text-sm"
                 >
                   {t.loadThisMidi}
                 </button>

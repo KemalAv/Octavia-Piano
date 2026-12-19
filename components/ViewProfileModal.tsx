@@ -242,7 +242,7 @@ const ViewProfileModal: React.FC<ViewProfileModalProps> = ({ isOpen, userId, onC
                 <p className="text-white text-3xl font-bold">{profile.username}</p>
                 <p className="text-slate-400 text-sm mt-1">{appLanguage === 'id' ? 'Bergabung sejak: ' : appLanguage === 'es' ? 'Miembro desde: ' : 'Member since: '}{formatDate(profile.created_at)}</p>
                 {profile.bio && (
-                    <p className="text-slate-300 text-sm mt-2 italic border-l-2 border-slate-600 pl-3">
+                    <p className="text-slate-300 text-sm mt-2 italic border-l-2 border-slate-600 pl-3 whitespace-pre-wrap break-words">
                         {profile.bio}
                     </p>
                 )}

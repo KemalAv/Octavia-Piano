@@ -108,7 +108,7 @@ const GameOverModal: React.FC<GameOverModalProps> = ({
           {onRetry && (
             <button
               onClick={onRetry}
-              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-slate-950 font-black py-3.5 px-6 rounded-xl text-lg transition-all duration-150 ease-in-out transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-cyan-500/20"
+              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-slate-950 font-black py-3.5 px-6 rounded-xl text-lg transition-all duration-150 ease-in-out transform hover:scale-[1.02] active:scale-[0.98] shadow-lg"
               aria-label={isLoopActive ? t.retry : t.tryAgain}
             >
               <RotateCcw className="w-5 h-5" />

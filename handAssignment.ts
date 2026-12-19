@@ -112,10 +112,10 @@ interface AssignNote {
 
 const COMFORT_SPAN = 7.2; // white keys: just over an octave
 const MAX_SPAN = 9.2; // a ninth / tenth: the hand's limit
-const MIDDLE = keyW(62); // D4: soft boundary between the hands' registers
+const MIDDLE = keyW(60); // C4 (Middle C): natural boundary between the hands' registers
 const RELEASE_PEDALLED = 0.6;
 const RELEASE_DRY = 3;
-const BEAM_WIDTH = 40;
+const BEAM_WIDTH = 48;
 
 interface HState {
   pos: number; // centre of the hand (white keys)
@@ -167,13 +167,17 @@ function handStep(h: HState, xs: number[], t: number, hand: Hand, pedalled: bool
   const centre = (Math.min(...all) + Math.max(...all)) / 2;
   const d = Math.abs(centre - h.pos);
   const dt = Math.max(0.04, t - h.last);
+  // Decay distance penalty when a hand has rested so an idle hand can naturally reposition
+  const restDecay = 1 / (1 + Math.max(0, dt - 0.5) * 1.2);
   // travel: distance, plus a penalty for moving fast (speed in metres per second)
   const speed = (d * 0.0235) / dt;
-  cost += 0.35 * d + 0.9 * Math.max(0, speed - 0.5) * Math.min(1, d / 3);
-  // register: left hand low, right hand high (soft)
+  cost += 0.32 * d * restDecay + 0.95 * Math.max(0, speed - 0.55) * Math.min(1, d / 3);
+  // register: gentle near Middle C, steeper past ~5 white keys so hands stay in musical registers
   for (const x of xs) {
-    if (hand === 'left' && x > MIDDLE) cost += 0.25 * (x - MIDDLE);
-    if (hand === 'right' && x < MIDDLE) cost += 0.25 * (MIDDLE - x);
+    const over = hand === 'left' ? x - MIDDLE : MIDDLE - x;
+    if (over > 0) {
+      cost += 0.35 * over + 0.85 * Math.max(0, over - 5);
+    }
   }
   return { cost, next: { pos: centre, last: t, held } };
 }
@@ -253,13 +257,26 @@ export function assignHands<T extends AssignNote>(notes: T[], opts: AssignOption
         const l = handStep(st.L, lx, t, 'left', pedalled);
         const r = handStep(st.R, rx, t, 'right', pedalled);
         let cost = st.cost + l.cost + r.cost;
-        // the hands must not collide: left stays left of right
+        // the hands must not collide: left stays left of right.
+        // Only apply proximity penalty when the other hand is active, holding a key, or just played.
+        const lEngaged = lx.length > 0 || l.next.held.length > 0 || (t - st.L.last < 0.35);
+        const rEngaged = rx.length > 0 || r.next.held.length > 0 || (t - st.R.last < 0.35);
         const lPos = lx.length ? l.next.pos : st.L.pos;
         const rPos = rx.length ? r.next.pos : st.R.pos;
         const sep = rPos - lPos;
-        if (sep < 3) cost += crowd * Math.min(8, 4 * (3 - sep));
-        if (lx.length && rx.length && Math.max(...lx) >= Math.min(...rx)) cost += 30 * crowd;
-        if (opts.useTracks) g.forEach((n, i) => track.get(n) !== a[i] && (cost += 12));
+        if (lEngaged && rEngaged && sep < 2.8) {
+          cost += crowd * Math.min(8, 3.5 * (2.8 - sep));
+        }
+        if (lx.length && rx.length && Math.max(...lx) >= Math.min(...rx)) cost += 32 * crowd;
+        // Discourage rapid hand-ping-ponging on stepwise single-note passages
+        if (!opts.useTracks && k === 1) {
+          if (lx.length && t - st.R.last < 0.32 && Math.abs(xs[0] - st.R.pos) <= 2.2 && Math.abs(xs[0] - st.L.pos) > 3.5) {
+            cost += 1.4;
+          } else if (rx.length && t - st.L.last < 0.32 && Math.abs(xs[0] - st.L.pos) <= 2.2 && Math.abs(xs[0] - st.R.pos) > 3.5) {
+            cost += 1.4;
+          }
+        }
+        if (opts.useTracks) g.forEach((n, i) => track.get(n) !== a[i] && (cost += 14));
         const L: HState = lx.length ? l.next : { ...st.L, held: l.next.held };
         const R: HState = rx.length ? r.next : { ...st.R, held: r.next.held };
         L.held = L.held.slice();

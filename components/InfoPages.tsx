@@ -288,7 +288,7 @@ export const ContactPage: React.FC<InfoPageProps> = ({ onBack, onNavigate, appLa
               href="https://sociabuzz.com/kemalavicennafaza/tribe"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-6 py-3 bg-pink-500 hover:bg-pink-600 text-white font-bold rounded-lg transition-all transform hover:scale-105 shadow-md shadow-pink-500/20"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-pink-500 hover:bg-pink-600 text-white font-bold rounded-lg transition-all transform hover:scale-105 shadow-md"
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M18.5 3H6c-1.1 0-2 .9-2 2v5.71c0 3.83 2.95 7.18 6.78 7.29 3.96.12 7.22-3.06 7.22-7v-1h.5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1.5 6h-11V5h11v4z" />

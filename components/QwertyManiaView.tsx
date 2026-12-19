@@ -735,7 +735,7 @@ export const QwertyManiaView: React.FC<QwertyManiaViewProps> = ({
                 {/* Key Signature */}
                 <div className="flex justify-between items-center gap-3">
                     <span className="text-slate-400 text-[10px] font-sans">Key</span>
-                    <span className="text-cyan-400 font-bold drop-shadow-[0_0_8px_rgba(34,211,238,0.4)]">
+                    <span className="text-cyan-400 font-bold drop-shadow-md">
                         {formatKeySignatureForDisplay(activeKeySignature)}
                     </span>
                 </div>
@@ -743,7 +743,7 @@ export const QwertyManiaView: React.FC<QwertyManiaViewProps> = ({
                 {/* BPM */}
                 <div className="flex justify-between items-center gap-3">
                     <span className="text-slate-400 text-[10px] font-sans">BPM</span>
-                    <span className="text-yellow-400 font-bold drop-shadow-[0_0_8px_rgba(250,204,21,0.4)]">
+                    <span className="text-yellow-400 font-bold drop-shadow-md">
                         {Math.round(activeBpm)}
                     </span>
                 </div>
@@ -753,7 +753,7 @@ export const QwertyManiaView: React.FC<QwertyManiaViewProps> = ({
                     <span className="text-slate-400 text-[10px] font-sans">
                         {qwertyLayout === 'mirp' ? 'Transpose' : 'Octave Shift'}
                     </span>
-                    <span className="text-amber-400 font-bold drop-shadow-[0_0_8px_rgba(245,158,11,0.4)] flex items-center gap-1.5">
+                    <span className="text-amber-400 font-bold drop-shadow-md flex items-center gap-1.5">
                         <span>
                             {qwertyLayout === 'mirp' 
                                 ? (mirpTranspose >= 0 ? `+${mirpTranspose}` : mirpTranspose)
