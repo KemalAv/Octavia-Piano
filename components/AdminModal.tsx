@@ -433,7 +433,7 @@ const handleCleanDuplicateScores = useCallback(async () => {
         <div className="space-y-4 mb-6">
             {onNavigateToCalibration && (
               <div className="bg-slate-900/50 p-4 rounded-lg border border-yellow-500/30">
-                  <h3 className="text-lg font-bold text-yellow-400 mb-1">🎹 Calibration Workbench</h3>
+                  <h3 className="text-lg font-bold text-yellow-400 mb-1 flex items-center gap-2"><svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v10M11 4v10M15 4v10M19 4v10M9 14v6M15 14v6"/></svg><span>Calibration Workbench</span></h3>
                   <p className="text-xs text-slate-400 mb-3">Fine-tune the complexity analysis weights, calculate real-time performance scores, and export calibration results.</p>
                   <button 
                     onClick={() => {

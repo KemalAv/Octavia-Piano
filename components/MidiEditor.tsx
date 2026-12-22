@@ -2857,7 +2857,7 @@ const MidiEditor: React.FC<MidiEditorProps> = ({
 
                             <div className="bg-slate-900/50 p-4 rounded-lg space-y-4 border border-slate-700">
                                 <div className="flex flex-col gap-3">
-                                    <h4 className="text-sm font-bold text-slate-300 uppercase">Backing Track</h4>
+                                    <h4 className="text-sm font-bold text-slate-300 uppercase">Audio</h4>
                                     <div className="flex gap-2 p-1 bg-slate-800 rounded-lg">
                                         {(['none', 'mp3', 'online'] as const).map(type => (
                                             <button

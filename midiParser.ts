@@ -151,8 +151,10 @@ export async function parseMidiData(
         };
     }
 
-    let keySignature = midi.header.keySignatures[0]?.key ?? DEFAULT_KEY_SIGNATURE;
-    const initialTempoBpm = midi.header.tempos[0] ? midi.header.tempos[0].bpm : 120;
+    const sortedMidiKeySigs = [...midi.header.keySignatures].sort((a, b) => (a.ticks ?? 0) - (b.ticks ?? 0));
+    let keySignature = sortedMidiKeySigs[0]?.key ?? DEFAULT_KEY_SIGNATURE;
+    const sortedMidiTempos = [...midi.header.tempos].sort((a, b) => (a.ticks ?? 0) - (b.ticks ?? 0));
+    const initialTempoBpm = sortedMidiTempos[0] ? sortedMidiTempos[0].bpm : 120;
 
     const tempoEvents: TempoEvent[] = midi.header.tempos.map(t => ({
         timeMs: Math.round((t.time ?? 0) * 1000) + INITIAL_PLAYBACK_DELAY_MS,
@@ -284,9 +286,12 @@ export async function parseMidiData(
 
     const rawNotes = Array.from(uniqueNotesMap.values());
     rawNotes.sort((a, b) => a.timeMs - b.timeMs);
-    // Which hand plays each note: a search over the whole piece (reach, speed, collisions,
-    // register, pedal). With two tracks the file's own split is kept unless a hand cannot reach.
-    assignHands(rawNotes, { useTracks: tracksWithNotes.length === 2, pedal: pedalChanges });
+    // Which hand plays each note: mechanical-pianist HandAssignment beam search over the whole piece.
+    const trackNames = new Map<string, string>();
+    midi.tracks.forEach((track, trackIndex) => {
+        trackNames.set(`midi_track_${trackIndex}`, track.name || '');
+    });
+    assignHands(rawNotes, { useTracks: tracksWithNotes.length === 2, pedal: pedalChanges, trackNames });
 
     if (midi.header.keySignatures.length === 0) {
         keySignature = guessKeySignature(rawNotes);
@@ -407,8 +412,11 @@ export async function parseMusicXmlData(
                         const fifths = keyEl.getElementsByTagName('fifths')[0]?.textContent;
                         if (fifths && FIFTHS_TO_KEY[fifths]) {
                             const newKeySig = FIFTHS_TO_KEY[fifths];
-                            if (cursorMs > 0) signatureEventsFromXml.push({ timeMs: cursorMs, key: newKeySig });
-                            keySignature = newKeySig;
+                            if (cursorMs > 0) {
+                                signatureEventsFromXml.push({ timeMs: cursorMs, key: newKeySig });
+                            } else {
+                                keySignature = newKeySig;
+                            }
                         }
                     }
                 } else if (element.tagName === 'direction') {

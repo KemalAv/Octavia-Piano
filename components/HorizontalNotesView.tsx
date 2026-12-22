@@ -4,7 +4,7 @@ import { Renderer, Stave, StaveConnector, Glyph, Accidental } from 'vexflow';
 import { ActiveMidiNoteInfo, VexFlowRenderData, VexFlowNoteInfo, NoteFragment, NoteLabelType, QwertyLayout, TempoEvent, PedalEvent } from '../types';
 import type { ChordSpan } from '../chordDetection';
 import { USER_PLAY_COLOR, PLAY_LINE_THICKNESS_PX, VISUAL_NOTE_CAP_MS, QWERTY_MINI_KEYBOARD_MAPPING, MIRP_KEYBOARD_MAPPING, KEY_CODES_TO_DISPLAY } from '../constants';
-import { SHARP_KEYS, FLAT_KEYS, NEUTRAL_KEYS, ENHARMONIC_MAP_TO_SHARP, ENHARMONIC_MAP_TO_FLAT, formatKeySignatureForDisplay, darkenHex, getDynamicFromVelocity, getOptimalKeyTranspose } from '../utils';
+import { SHARP_KEYS, FLAT_KEYS, NEUTRAL_KEYS, ENHARMONIC_MAP_TO_SHARP, ENHARMONIC_MAP_TO_FLAT, formatKeySignatureForDisplay, getActiveKeySignature, SignatureEvent, darkenHex, getDynamicFromVelocity, getOptimalKeyTranspose } from '../utils';
 
 // --- Constants ---
 const HORIZONTAL_PADDING = 30;
@@ -29,6 +29,8 @@ interface HorizontalNotesViewProps {
   showOnlyMajorNotes: boolean;
   noteLabelType: NoteLabelType;
   activeKeySignature: string;
+  initialKeySignature?: string;
+  signatureEvents?: SignatureEvent[];
   qwertyLayout?: QwertyLayout;
   qwertyCurrentOctaveShift?: number;
   mirpTranspose?: number;
@@ -50,19 +52,31 @@ interface HorizontalNotesViewProps {
 }
 
 // Binary search helper to find the starting fragment index in O(log N) time
+const _fragMaxDurCache = new WeakMap<object, { len: number; maxDur: number }>();
 function findFragmentStartIndex(
-  fragments: NoteFragment[],
+  noteList: NoteFragment[],
   targetMinTimeMs: number
 ): number {
+  const len = noteList.length;
+  if (len === 0) return 0;
+  let cached = _fragMaxDurCache.get(noteList);
+  if (!cached || cached.len !== len) {
+    let maxDur = 0;
+    for (let i = 0; i < len; i++) {
+      const d = noteList[i].durationMs || 0;
+      if (d > maxDur) maxDur = d;
+    }
+    cached = { len, maxDur };
+    _fragMaxDurCache.set(noteList, cached);
+  }
+  const earliestStart = targetMinTimeMs - cached.maxDur;
   let low = 0;
-  let high = fragments.length - 1;
+  let high = len - 1;
   let result = 0;
 
   while (low <= high) {
     const mid = (low + high) >> 1;
-    const frag = fragments[mid];
-    const duration = frag.durationMs || 0;
-    if (frag.timeMs + duration >= targetMinTimeMs) {
+    if (noteList[mid].timeMs >= earliestStart) {
       result = mid;
       high = mid - 1;
     } else {

@@ -41,6 +41,7 @@ import {
   MicThresholds,
   DrumPadConfig,
   AppLanguage,
+  SelectedSongMetadata,
 } from "./types";
 import {
   PIANO_KEYS_CONFIG,
@@ -89,7 +90,7 @@ import MainMenu from "./components/MainMenu";
 import SongSelection from "./components/SongSelection";
 import ModeSelection from "./components/ModeSelection";
 import { HandFingering3D } from './components/HandFingering3D';
-import { setAutoHands } from './handAssignment';
+import { setAutoHands, RealtimeHandSplitter } from './handAssignment';
 import { Settings } from "./components/Settings";
 import AuthModal from "./AuthModal";
 import AccountModal from "./components/AccountModal";
@@ -158,6 +159,8 @@ import { FineTunePanel } from "./components/FineTunePanel";
 import { LEARN_LESSONS, THEORY_ITEMS, ROOT_OPTIONS, buildTheoryPracticeNotes } from "./learnModeData";
 import LearnGuideModal from "./components/LearnGuideModal";
 import LearnArticleView from "./components/LearnArticleView";
+import DrumLearnArticleView, { DrumViewTarget } from "./components/DrumLearnArticleView";
+import { generateDrumExercise } from "./drumLearnData";
 import { generateExercise, ExerciseType } from "./musicTheoryGenerator";
 
 
@@ -499,6 +502,7 @@ const AppContent: React.FC = () => {
 
   const [isFreePlayMode, setIsFreePlayMode] = useState(false);
   const isFreePlayModeRef = useRef(false);
+  const freePlayHandSplitterRef = useRef(new RealtimeHandSplitter());
   const [isLearnModeActive, setIsLearnModeActive] = useState(false);
   const isLearnModeActiveRef = useRef(false);
   // True while a Learn Mode warm-up / exercise (not a lesson) is being played.
@@ -1136,6 +1140,17 @@ const AppContent: React.FC = () => {
   const mp3VolumeRef = useRef(mp3Volume);
   useEffect(() => { mp3VolumeRef.current = mp3Volume; }, [mp3Volume]);
   const [backingTrackFile, setBackingTrackFile] = useState<File | null>(null);
+  const backingTrackBlobUrl = useMemo(() => {
+    if (!backingTrackFile) return null;
+    return URL.createObjectURL(backingTrackFile);
+  }, [backingTrackFile]);
+  useEffect(() => {
+    return () => {
+      if (backingTrackBlobUrl) {
+        URL.revokeObjectURL(backingTrackBlobUrl);
+      }
+    };
+  }, [backingTrackBlobUrl]);
   const [backingTrackOffset, setBackingTrackOffset] = useState(0);
 
   // Reset piano volume when MIDI or Mic is disabled
@@ -1586,28 +1601,23 @@ const AppContent: React.FC = () => {
       signatureEvents: signatureEvents,
       barLinesMs: barLines,
     };
-    if (metronomeMode === "beat") {
-      const scaledBarLines = res.barLinesMs.map(
-        (t) => t / playbackTempoMultiplier,
-      );
-      const estimatedScaledEndTime =
-        res.originalTotalMusicalDurationMs / playbackTempoMultiplier + 5000;
-      allBeats = getBeatTimesInWindow(
-        0,
-        estimatedScaledEndTime,
-        playbackTempoMultiplier,
-        res.initialTempoBpm,
-        res.tempoEvents,
-        res.timeSignature,
-        res.signatureEvents,
-        scaledBarLines,
-      );
-    } else if (metronomeMode === "bar") {
-      allBeats = res.barLinesMs.map((t) => ({
-        timeMs: t / playbackTempoMultiplier,
-        isStrong: true,
-      }));
-    }
+    // Always compute the full beat grid so song/loop count-in plays strong & weak
+    // metronome clicks even when metronomeMode is "off" or "bar".
+    const scaledBarLines = res.barLinesMs.map(
+      (t) => t / playbackTempoMultiplier,
+    );
+    const estimatedScaledEndTime =
+      res.originalTotalMusicalDurationMs / playbackTempoMultiplier + 5000;
+    allBeats = getBeatTimesInWindow(
+      0,
+      estimatedScaledEndTime,
+      playbackTempoMultiplier,
+      res.initialTempoBpm,
+      res.tempoEvents,
+      res.timeSignature,
+      res.signatureEvents,
+      scaledBarLines,
+    );
     setAllBeatTimes(allBeats);
     const currentRealTimeMs = currentTimeRef.current / playbackTempoMultiplier;
     const startIndex = allBeats.findIndex(
@@ -1657,6 +1667,7 @@ const AppContent: React.FC = () => {
   const [currentOnlineSongId, setCurrentOnlineSongId] = useState<string | null>(
     null,
   );
+  const [currentOnlineSongMeta, setCurrentOnlineSongMeta] = useState<SelectedSongMetadata | null>(null);
   const [isCurrentSongRanked, setIsCurrentSongRanked] = useState<
     boolean | null
   >(null);
@@ -4451,9 +4462,13 @@ const AppContent: React.FC = () => {
           lastLiveSpeedUpdateRef.current = currentRealTime;
         }
       }
+      const activeCountIn = beatCountdownInfoRef.current;
+      const isCountInActive =
+        !!activeCountIn &&
+        conceptualMusicalTime < activeCountIn.targetTimeMs + 50;
       if (
         isPlayingRef.current &&
-        metronomeMode !== "off" &&
+        (metronomeMode !== "off" || isCountInActive) &&
         audioContextRef.current &&
         allBeatTimesRef.current.length > 0
       ) {
@@ -4469,7 +4484,13 @@ const AppContent: React.FC = () => {
           allBeatTimesRef.current[nextIndex].timeMs < lookaheadIdealTimeRealMs
         ) {
           const beat = allBeatTimesRef.current[nextIndex];
+          const beatMusicalTimeMs = beat.timeMs * currentPlaybackTempoMultiplier;
+          const isCountInBeat =
+            !!activeCountIn &&
+            beatMusicalTimeMs >= activeCountIn.startTimeMs - 20 &&
+            beatMusicalTimeMs < activeCountIn.targetTimeMs - 20;
           const shouldScheduleSound =
+            isCountInBeat ||
             metronomeMode === "beat" ||
             (metronomeMode === "bar" && beat.isStrong);
           if (shouldScheduleSound) {
@@ -4861,6 +4882,7 @@ const AppContent: React.FC = () => {
           setPlaybackNotes([]);
           setCurrentFileName(null);
           setCurrentOnlineSongId(null);
+          setCurrentOnlineSongMeta(null);
           setAnalysisResult(null);
           setInitialTimeSignature(DEFAULT_TIME_SIGNATURE);
           setInitialKeySignature(DEFAULT_KEY_SIGNATURE);
@@ -5326,6 +5348,7 @@ const AppContent: React.FC = () => {
     previousViewModeRef.current = viewMode;
     setIsFreePlayMode(true);
     isFreePlayModeRef.current = true;
+    freePlayHandSplitterRef.current.reset();
     setFreePlayMetronomeMode("beat");
     setIsPlaying(true);
     isPlayingRef.current = true;
@@ -6145,6 +6168,12 @@ const AppContent: React.FC = () => {
       const elapsed = now - freePlayStartTimeRef.current;
       const keyDef = midiNoteToKeyDefMap.get(midi);
       if (!keyDef) return;
+      const assignedHand = freePlayHandSplitterRef.current.noteOn(
+        midi,
+        elapsed,
+        isSustainPedalActiveRef.current,
+        HAND_SPLIT_MIDI_NOTE,
+      );
       const liveNote: FreePlayLiveNote = {
         id: `fp-${midi}-${now}`,
         midi: midi,
@@ -6152,7 +6181,7 @@ const AppContent: React.FC = () => {
         startTime: elapsed,
         endTime: null,
         pitchClass: keyDef.displayName,
-        hand: keyDef.midiNote < HAND_SPLIT_MIDI_NOTE ? "left" : "right",
+        hand: assignedHand,
       };
       setFreePlayLiveNotes((prev) => [...prev, liveNote]);
       recentNotesBufferRef.current.set(midi, elapsed);
@@ -6166,7 +6195,7 @@ const AppContent: React.FC = () => {
           name: keyDef.name,
           pitchClass: keyDef.displayName,
           velocity: 0.75,
-          hand: keyDef.midiNote < HAND_SPLIT_MIDI_NOTE ? "left" : "right",
+          hand: assignedHand,
           originalTrackSourceInfo: "recording",
         };
         setRecordedNotes((prev) => [...prev, newNote]);
@@ -6177,6 +6206,7 @@ const AppContent: React.FC = () => {
 
   const handleFreePlayKeyRelease = useCallback(
     (midi: number) => {
+      freePlayHandSplitterRef.current.noteOff(midi);
       const now = performance.now();
       const elapsed = now - freePlayStartTimeRef.current;
       setFreePlayLiveNotes((prev) => {
@@ -6524,6 +6554,112 @@ const AppContent: React.FC = () => {
     [handleStopPlayback, preloadSamplesForSong, viewMode],
   );
 
+  const handleStartDrumLearnPractice = useCallback(
+    async (
+      lessonId: string,
+      viewTarget: DrumViewTarget = 'drum_mania',
+      bpmOverride?: number,
+      barsOverride?: number,
+      openModeSelection = false,
+    ) => {
+      handleStopPlayback(true, false, true);
+      setCurrentSongBackgroundUrl(null);
+      setCurrentMidiLink(null);
+      setCurrentMidiOffset(null);
+      setBackingTrackFile(null);
+      setBackingTrackOffset(0);
+      previousViewModeRef.current = viewMode;
+      setIsFreePlayMode(false);
+      isFreePlayModeRef.current = false;
+      setIsLearnModeActive(true);
+      isLearnModeActiveRef.current = true;
+      learnExerciseActiveRef.current = openModeSelection;
+      setInstrumentMode("drum");
+      instrumentModeRef.current = "drum";
+
+      const generated = generateDrumExercise(
+        lessonId,
+        bpmOverride,
+        barsOverride,
+        INITIAL_PLAYBACK_DELAY_MS,
+      );
+      const lessonTitle =
+        generated.lesson.title[appLanguage] || generated.lesson.title.en;
+      setCurrentLearnLessonId(lessonId);
+      setCurrentFileName(`${lessonTitle} (${generated.initialTempoBpm} BPM)`);
+
+      const offsetNotes = generated.notes;
+      setPlaybackNotes(offsetNotes);
+      setHandPoses([]);
+      setInitialTimeSignature(generated.timeSignature);
+      setInitialKeySignature("C");
+      setCurrentTempoBpm(generated.initialTempoBpm);
+      setTempoEvents([]);
+      setSignatureEvents([]);
+      setBarLines(generated.barLinesMs);
+      setAnalysisResult(null);
+
+      const finalSettings: GameSettings = {
+        waitMode: "off",
+        isAutoplay: false,
+        isNonStop: false,
+        practiceHand: "both",
+        playbackTempoMultiplier: 1,
+        instrumentMode: "drum",
+        zoomDirection: "normal",
+        drumTyperPadOpacity: 25,
+        accuracyLevel: 3,
+      };
+      setMetronomeMode("off");
+      setGameSettings(finalSettings);
+      gameSettingsRef.current = finalSettings;
+
+      notesForGameRef.current = offsetNotes;
+      playbackNotesRef.current = offsetNotes;
+      nextNoteIndexRef.current = 0;
+      missedNoteIndexRef.current = 0;
+      nextAutoplayAudioScheduleIndexRef.current = 0;
+      waitingBlockTimeRef.current = null;
+      resumeIndexRef.current = null;
+      presatisfiedNoteIdsRef.current.clear();
+      notesCurrentlyWaitingForIdsRef.current.clear();
+      notesCurrentlyWaitingForRef.current.clear();
+      hitNoteIdsRef.current.clear();
+      currentTimeRef.current = 0;
+      pausedMusicalTimeRef.current = 0;
+      musicalCurrentTimeMsRef.current = 0;
+      setMusicalCurrentTimeMs(0);
+
+      setViewMode(viewTarget);
+      setLastDrumViewMode(viewTarget);
+      setShowHand3D(false);
+
+      if (openModeSelection) {
+        if (offsetNotes.length > 0) {
+          void preloadSamplesForSong(offsetNotes);
+        }
+        setCurrentScreen("modeSelection");
+        return;
+      }
+
+      setCurrentScreen("inGame");
+      await initializeAudioContext();
+      await preloadSamplesForSong(offsetNotes);
+      setIsTopBarVisible(true);
+      setIsLoadingContent(false);
+
+      handlePlay();
+    },
+    [
+      appLanguage,
+      handlePlay,
+      handleStopPlayback,
+      initializeAudioContext,
+      preloadSamplesForSong,
+      viewMode,
+    ],
+  );
+
   const handleSwitchLearnSubMode = useCallback(
     (mode: 'sheet' | 'falling' | 'fingering' | 'roblox' | 'theory') => {
       setLearnSubMode(mode);
@@ -6687,6 +6823,7 @@ const AppContent: React.FC = () => {
       mOffset?: number | null,
       bgUrl?: string | null,
       accLevel?: number | null,
+      songMeta?: SelectedSongMetadata | null,
     ) => {
       fingeringLoadController.current?.abort();
       const controller = new AbortController();
@@ -6701,6 +6838,7 @@ const AppContent: React.FC = () => {
       setPlaybackNotes([]);
       setHandPoses([]);
       setCurrentOnlineSongId(id || null);
+      setCurrentOnlineSongMeta(songMeta || null);
       setIsCurrentSongRanked(r || null);
       setCurrentMidiLink(mLink || null);
       const parsedOffset = (mOffset !== null && mOffset !== undefined && !isNaN(Number(mOffset))) ? Number(mOffset) : null;
@@ -6797,6 +6935,7 @@ const AppContent: React.FC = () => {
       setHandPoses([]);
       setCurrentFileName(file.name);
       setCurrentOnlineSongId("calibration_offset_song");
+      setCurrentOnlineSongMeta(null);
       setIsCurrentSongRanked(false);
       setCurrentFileType(FileType.MIDI);
       setInitialTimeSignature(parsed.timeSignature);
@@ -6828,6 +6967,7 @@ const AppContent: React.FC = () => {
       setPlaybackNotes([]);
       setCurrentFileName(null);
       setCurrentOnlineSongId(null);
+      setCurrentOnlineSongMeta(null);
       const calibErrMsg = appLanguage === 'id'
         ? "Gagal memulai kalibrasi. Pastikan berkas public/sounds/offset.mid dapat diakses."
         : appLanguage === 'es'
@@ -6860,6 +7000,7 @@ const AppContent: React.FC = () => {
         currentMidiOffset,
         currentSongBackgroundUrl,
         currentSongAccuracyLevel,
+        currentOnlineSongMeta,
       );
     }
   }, [instrumentMode, viewMode]);
@@ -7621,7 +7762,7 @@ const AppContent: React.FC = () => {
             name: keyDef.name,
             pitchClass: keyDef.displayName,
             velocity: 0.75,
-            hand: keyDef.midiNote < HAND_SPLIT_MIDI_NOTE ? "left" : "right",
+            hand: freePlayHandSplitterRef.current.getHand(keyDef.midiNote) ?? (keyDef.midiNote < HAND_SPLIT_MIDI_NOTE ? "left" : "right"),
             originalTrackSourceInfo: "recording-sustained",
           } as MidiNotePlaybackItem);
         }
@@ -7946,6 +8087,7 @@ const AppContent: React.FC = () => {
       setPlaybackNotes([]);
       setCurrentFileName(null);
       setCurrentOnlineSongId(null);
+      setCurrentOnlineSongMeta(null);
       setAnalysisResult(null);
       setInitialTimeSignature(DEFAULT_TIME_SIGNATURE);
       setInitialKeySignature(DEFAULT_KEY_SIGNATURE);
@@ -8660,6 +8802,7 @@ const AppContent: React.FC = () => {
                         key={`falling-${viewMode}`}
                         pedalEvents={pedalEvents}
                         chordSpans={chordSpans}
+                        hideStats={true}
                         notes={notesForFallingView}
                         visualDurationByNoteId={majorVisualDurationByNoteId}
                         currentTimeMs={musicalCurrentTimeMs}
@@ -8682,6 +8825,10 @@ const AppContent: React.FC = () => {
                           initialKeySignature,
                         )}
                         activeTempoBpm={activeBpmForDisplay}
+                      initialKeySignature={initialKeySignature}
+                      signatureEvents={signatureEvents}
+                        initialKeySignature={initialKeySignature}
+                        signatureEvents={signatureEvents}
                         majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
                         showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                         instrumentMode={instrumentMode}
@@ -8727,6 +8874,10 @@ const AppContent: React.FC = () => {
                           initialKeySignature,
                         )}
                         activeBpmForDisplay={activeBpmForDisplay}
+                      initialKeySignature={initialKeySignature}
+                      signatureEvents={signatureEvents}
+                        initialKeySignature={initialKeySignature}
+                        signatureEvents={signatureEvents}
                         majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
                         qwertyLayout={qwertyLayout}
                         qwertyCurrentOctaveShift={qwertyCurrentOctaveShift}
@@ -8813,6 +8964,18 @@ const AppContent: React.FC = () => {
                         resolutionScale={resolutionScale}
                       />
                       {showHand3D && !isFreePlayMode && <HandFingering3D notes={fingeringHandNotes} poses={handPoses} timeMs={musicalCurrentTimeMs} handSize={fingeringPreferences.handSize} leftHandColor={themeSettings.leftHandColor} rightHandColor={themeSettings.rightHandColor} overlay={{ keyPositions: keyPositionsArray, width: baseCalculatedPianoWidth, whiteKeyHeight: layoutConfig.whiteKeyHeight, blackKeyHeight: layoutConfig.blackKeyHeight }} />}
+                      {viewMode === "falling" && (
+                        <div className="absolute bottom-4 left-2 z-[45] pointer-events-none select-none rounded-lg border border-white/10 bg-slate-900/85 px-2.5 py-1.5 font-mono text-sm tabular-nums text-white shadow-lg">
+                          <div className="flex justify-between gap-4 border-b border-white/5 pb-1">
+                            <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">Key</span>
+                            <span className="font-bold text-cyan-400">{formatKeySignatureForDisplay(getActiveKeySignature(musicalCurrentTimeMs, signatureEvents, initialKeySignature))}</span>
+                          </div>
+                          <div className="flex justify-between gap-4 pt-1">
+                            <span className="font-sans text-[10px] uppercase tracking-tight opacity-60">BPM</span>
+                            <span className="font-bold text-yellow-400">{Math.round(activeBpmForDisplay)}</span>
+                          </div>
+                        </div>
+                      )}
                       {(gameSettings?.isNonStop ?? false) && (
                         <div className="absolute bottom-4 left-0 right-0 w-full flex justify-center z-50 pointer-events-none">
                           <OffsetIndicator
@@ -8971,6 +9134,7 @@ const AppContent: React.FC = () => {
           onBack={() => {
             setCurrentScreen("mainMenu");
             setSelectedOnlineSongIdForNavigation(null);
+            setCurrentOnlineSongMeta(null);
             setCurrentFileName(null);
             setPlaybackNotes([]);
             setAnalysisResult(null);
@@ -9023,10 +9187,12 @@ const AppContent: React.FC = () => {
           analysisResult={analysisResult}
           analysisResultForPreview={previewAnalysisResult}
           fileName={currentFileName}
+          songMetadata={currentOnlineSongMeta}
           initialTempoBpm={currentTempoBpm}
           initialPlaybackTempoMultiplier={previewPlaybackTempoMultiplier}
           onPlaybackTempoMultiplierChange={onPlaybackTempoMultiplierChange}
           backingTrackFile={backingTrackFile}
+          backingTrackBlobUrl={backingTrackBlobUrl}
           onBackingTrackFileChange={setBackingTrackFile}
           backingTrackOffset={backingTrackOffset}
           onBackingTrackOffsetChange={setBackingTrackOffset}
@@ -9232,27 +9398,48 @@ const AppContent: React.FC = () => {
       )}
       {currentScreen === "learnMode" && (
         <div className="flex-grow w-full h-full relative z-10 flex flex-col overflow-hidden min-h-0">
-          <LearnArticleView
-            initialChapter={learnReturnToExercises ? 'exercises' : 'sheet'}
-            onBackToMainMenu={() => {
-              setIsLearnModeActive(false);
-              isLearnModeActiveRef.current = false;
-              setCurrentScreen("mainMenu");
-            }}
-            onLaunchInGamePractice={(lessonId, subMode) => {
-              void handleStartLearnMode(lessonId, subMode);
-            }}
-            onLaunchCustomExercise={(key, typeId, typeName) => {
-              void handleStartLearnExercise(key, typeId, typeName);
-            }}
-            onOpenMidiEditor={() => {
-              setIsLearnModeActive(false);
-              isLearnModeActiveRef.current = false;
-              setEditorMidiFile(null);
-              setCurrentScreen("midiEditor");
-            }}
-            appLanguage={appLanguage}
-          />
+          {instrumentMode === "drum" ? (
+            <DrumLearnArticleView
+              initialChapter={learnReturnToExercises ? 'drills' : 'beginner'}
+              onBackToMainMenu={() => {
+                setIsLearnModeActive(false);
+                isLearnModeActiveRef.current = false;
+                setCurrentScreen("mainMenu");
+              }}
+              onLaunchDrumPractice={(lessonId, viewTarget, bpm, bars, openModeSelection) => {
+                void handleStartDrumLearnPractice(lessonId, viewTarget, bpm, bars, openModeSelection);
+              }}
+              onOpenMidiEditor={() => {
+                setIsLearnModeActive(false);
+                isLearnModeActiveRef.current = false;
+                setEditorMidiFile(null);
+                setCurrentScreen("midiEditor");
+              }}
+              appLanguage={appLanguage}
+            />
+          ) : (
+            <LearnArticleView
+              initialChapter={learnReturnToExercises ? 'exercises' : 'beginner'}
+              onBackToMainMenu={() => {
+                setIsLearnModeActive(false);
+                isLearnModeActiveRef.current = false;
+                setCurrentScreen("mainMenu");
+              }}
+              onLaunchInGamePractice={(lessonId, subMode) => {
+                void handleStartLearnMode(lessonId, subMode);
+              }}
+              onLaunchCustomExercise={(key, typeId, typeName) => {
+                void handleStartLearnExercise(key, typeId, typeName);
+              }}
+              onOpenMidiEditor={() => {
+                setIsLearnModeActive(false);
+                isLearnModeActiveRef.current = false;
+                setEditorMidiFile(null);
+                setCurrentScreen("midiEditor");
+              }}
+              appLanguage={appLanguage}
+            />
+          )}
         </div>
       )}
       {currentScreen === "inGame" && (
@@ -9337,7 +9524,7 @@ const AppContent: React.FC = () => {
                       }`}>
                         {backingTrackStatus === 'error' || !!backingTrackError
                           ? 'FAILED TO LOAD YOUTUBE MP3 AUDIO'
-                          : 'BACKING TRACK LOADING'}
+                          : 'AUDIO LOADING'}
                       </span>
                       <span className="text-[8px] text-slate-400 font-bold uppercase tracking-tight mt-0.5">
                         {backingTrackStatus === 'error' || !!backingTrackError
@@ -9592,7 +9779,11 @@ const AppContent: React.FC = () => {
                       qwertyLayout={qwertyLayout}
                       qwertyCurrentOctaveShift={qwertyCurrentOctaveShift}
                       mirpTranspose={mirpTranspose}
-                      activeKeySignature={initialKeySignature}
+                      activeKeySignature={getActiveKeySignature(
+                        musicalCurrentTimeMs,
+                        signatureEvents,
+                        initialKeySignature,
+                      )}
                       activeBpm={currentTempoBpm || 120}
                       majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
                       showOnlyMajorNotes={showOnlyMajorNotes}
@@ -9757,6 +9948,8 @@ const AppContent: React.FC = () => {
                         initialKeySignature,
                       )}
                       activeTempoBpm={activeBpmForDisplay}
+                      initialKeySignature={initialKeySignature}
+                      signatureEvents={signatureEvents}
                       majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
                       showOnlyMajorNotes={effectiveShowOnlyMajorNotes}
                       instrumentMode={instrumentMode}
@@ -9801,6 +9994,8 @@ const AppContent: React.FC = () => {
                         initialKeySignature,
                       )}
                       activeBpmForDisplay={activeBpmForDisplay}
+                      initialKeySignature={initialKeySignature}
+                      signatureEvents={signatureEvents}
                       majorNoteVisualDurationMs={activeMajorNoteVisualDurationMs}
                       qwertyLayout={qwertyLayout}
                       qwertyCurrentOctaveShift={qwertyCurrentOctaveShift}
@@ -10025,7 +10220,7 @@ const AppContent: React.FC = () => {
                   <div className="flex flex-col">
                     <span>
                       {isPreloading && gameSettings?.backingTrack && gameSettings.backingTrack.type !== 'none' && gameSettings.backingTrack.url
-                        ? "Downloading Backing Track..."
+                        ? "Downloading Audio..."
                         : "Loading Game..."}
                     </span>
                     {isPreloading && gameSettings?.backingTrack && gameSettings.backingTrack.type !== 'none' && gameSettings.backingTrack.url && (
@@ -10087,7 +10282,11 @@ const AppContent: React.FC = () => {
       <LearnGuideModal
         isOpen={isLearnGuideOpen}
         onClose={() => setIsLearnGuideOpen(false)}
+        instrumentMode={instrumentMode}
         appLanguage={appLanguage}
+        onLaunchDrumPractice={(lessonId, viewTarget, bpm, bars, openModeSelection) => {
+          void handleStartDrumLearnPractice(lessonId, viewTarget, bpm, bars, openModeSelection);
+        }}
         onOpenMidiEditor={() => {
           setIsLearnGuideOpen(false);
           setIsLearnModeActive(false);

@@ -273,29 +273,35 @@ const MainMenu: React.FC<MainMenuProps> = memo(({
           {/* Card 2: Learn Mode */}
           {instrumentMode === 'drum' ? (
             <div 
-              className="relative bg-slate-900/50 p-6 rounded-3xl border border-white/5 opacity-60 cursor-not-allowed flex flex-col justify-between"
+              role="button"
+              onClick={onLearnMode}
+              className="group relative bg-gradient-to-b from-purple-950/40 via-slate-900/90 to-slate-900/90 p-6 rounded-3xl border border-purple-500/30 hover:border-purple-400 shadow-xl hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden transform hover:-translate-y-1"
             >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-2xl group-hover:bg-purple-500/20 transition-all pointer-events-none" />
               <div>
-                <div className="w-14 h-14 rounded-2xl bg-slate-800 flex items-center justify-center text-slate-500 mb-5">
+                <div className="w-14 h-14 rounded-2xl bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300 mb-5 group-hover:scale-110 transition-transform">
                   <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
                     <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
                   </svg>
                 </div>
                 <div className="flex items-center gap-2 mb-2">
-                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    {t.comingSoon}
+                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                    {t.lessonBadge}
                   </span>
                 </div>
-                <h3 className="text-2xl font-black text-slate-400 mb-2">
+                <h3 className="text-2xl font-black text-white group-hover:text-purple-300 transition-colors mb-2">
                   {t.learnMode}
                 </h3>
-                <p className="text-sm text-slate-500 leading-relaxed">
+                <p className="text-sm text-slate-400 leading-relaxed mb-4">
                   {t.learnCardDrumDesc}
                 </p>
               </div>
-              <div className="pt-4 border-t border-white/5 text-slate-600 font-bold text-sm">
-                <span>{t.comingSoon}</span>
+              <div className="pt-4 border-t border-white/5 flex items-center justify-between text-purple-400 font-bold text-sm">
+                <span>{t.startLearningBtn}</span>
+                <svg className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/>
+                </svg>
               </div>
             </div>
           ) : (

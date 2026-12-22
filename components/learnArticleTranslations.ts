@@ -335,12 +335,12 @@ export const getLearnTranslations = (lang: AppLanguage = 'en') => {
       : isEs
       ? 'Si grabaste en vivo desde un teclado MIDI y algunas notas quedaron a destiempo, aprende a seleccionarlas y ajustarlas a la cuadrícula de semicorcheas o corcheas.'
       : 'If you recorded a live performance with loose timing, learn how to box-select notes and snap them cleanly to nearest 1/16th or 1/8th grid subdivisions.',
-    ch8Tutorial3Title: isId ? 'Tutorial 3: Kalibrasi Sinkronisasi Lagu & Backing Track Audio' : isEs ? 'Tutorial 3: Sincronización con Pistas de Audio de Fondo' : 'Tutorial 3: Calibrating Backing Track Audio Sync',
+    ch8Tutorial3Title: isId ? 'Tutorial 3: Kalibrasi Sinkronisasi Lagu & Audio' : isEs ? 'Tutorial 3: Sincronización de Audio' : 'Tutorial 3: Calibrating Audio Sync',
     ch8Tutorial3Desc: isId
-      ? 'Cara mengatur offset milidetik agar file vokal atau backing track MP3 selaras sempurna dengan not balok MIDI saat lagu dimainkan.'
+      ? 'Cara mengatur offset milidetik agar file vokal atau audio MP3 selaras sempurna dengan not balok MIDI saat lagu dimainkan.'
       : isEs
       ? 'Cómo ajustar el desfase en milisegundos para que las pistas MP3 coincidan perfectamente con las notas MIDI durante el juego.'
-      : 'How to adjust millisecond sync offsets so MP3 vocal or backing tracks line up seamlessly with falling notes and sheet music.',
+      : 'How to adjust millisecond sync offsets so MP3 vocal or audio tracks line up seamlessly with falling notes and sheet music.',
     ch8Tutorial4Title: isId ? 'Tutorial 4: Mengekspor dan Membagikan File MIDI (.mid)' : isEs ? 'Tutorial 4: Exportar y Compartir Archivos MIDI (.mid)' : 'Tutorial 4: Exporting & Sharing Standard MIDI (.mid) Files',
     ch8Tutorial4Desc: isId
       ? 'Setelah lagu selesai diedit, simpan sebagai file Standard MIDI Format 1 yang bisa dimainkan langsung di menu Lagu Lokal Octavia atau diedit di DAW lain.'

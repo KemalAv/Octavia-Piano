@@ -52,24 +52,24 @@ const isBlackKey = (midi: number) => BLACK_KEYS.includes(midi % 12);
 // ---------------------------------------------------------------------------------------------
 // Anatomy (all lengths in "white key widths", 1 key ~ 2.35 cm, proportioned to a real human hand)
 // ---------------------------------------------------------------------------------------------
-const FINGER_TOTAL = [3.30, 3.68, 3.38, 2.70]; // index, middle, ring, pinky (human anatomical ratios)
+const FINGER_TOTAL = [3.50, 3.82, 3.55, 2.92]; // index, middle, ring, pinky (natural pianist reach)
 const FINGER_SPLIT = [0.46, 0.30, 0.24];       // proximal, middle, distal phalanx ratios
-const FINGER_R = [0.31, 0.32, 0.30, 0.25];     // slender, realistic human finger radii
-const KNUCKLE_X = [-1.14, -0.38, 0.38, 1.10];  // MCP knuckles seated smoothly inside sculpted palm
-const KNUCKLE_Y = [1.32, 1.48, 1.38, 1.12];    // natural curved knuckle arch (middle highest, pinky lowest)
-const FAN_X = [-0.36, 0.0, 0.34, 0.72];
+const FINGER_R = [0.33, 0.34, 0.32, 0.27];     // natural tapered human finger radii
+const KNUCKLE_X = [-1.26, -0.42, 0.42, 1.22];  // MCP knuckles seated inside broad sculpted palm
+const KNUCKLE_Y = [1.24, 1.38, 1.30, 1.08];    // natural curved knuckle arch (middle highest, pinky lowest)
+const FAN_X = [-0.40, 0.0, 0.38, 0.78];
 
-const THUMB_BASE = new THREE.Vector3(-1.02, -0.62, -0.02); // CMC root anchored inside radial palm border
+const THUMB_BASE = new THREE.Vector3(-0.98, -0.60, -0.02); // CMC root anchored deep inside radial palm
 const THUMB_ROOT = THUMB_BASE;
-const THUMB_LEN = [1.36, 0.98, 0.78];          // metacarpal + proximal + distal thumb phalanges
-const THUMB_R = [0.42, 0.33, 0.28, 0.23];
+const THUMB_LEN = [1.45, 1.05, 0.85];          // metacarpal + proximal + distal thumb phalanges
+const THUMB_R = [0.52, 0.35, 0.29, 0.24];
 
 const PALM_TO_REST_TIP = 4.05; // realistic palm-to-tip distance
 const HAND_HOVER = 1.92;       // natural arched piano hand height
 const LEFT_HAND_EXTRA_LIFT = 0.35;
-const BASE_WIDTH_SCALE = 1.04;
+const BASE_WIDTH_SCALE = 1.08;
 const MAX_HAND_SPAN_KEYS = 10;
-const HAND_SCALE = 1.08;
+const HAND_SCALE = 1.18;
 
 // Relaxed five-finger position: where each fingertip rests relative to the palm centre,
 // in white-key widths (thumb .. little finger). One key per finger, like C-D-E-F-G.
@@ -222,83 +222,297 @@ function solveChain(pts: THREE.Vector3[], lens: number[], target: THREE.Vector3,
 // One fully modelled hand: palm, metacarpal ridges, knuckles, 3-phalanx fingers, thumb, nails,
 // wrist, forearm. Built once in kw units, scaled to the keyboard and posed every frame.
 // ---------------------------------------------------------------------------------------------
-class Segment {
+/**
+ * Continuous seamless 3D finger mesh: ONE single lofted BufferGeometry from inside the palm through
+ * PIP & DIP joints to a smoothly rounded fingertip dome — zero cylinder/sphere seams or doll joints.
+ */
+class ContinuousFinger {
   group = new THREE.Group();
   mesh: THREE.Mesh;
-  joint: THREE.Mesh;
-  tipCap?: THREE.Mesh;
-  nail?: THREE.Mesh;
-  constructor(skin: THREE.Material, rStart: number, rEnd: number, thick: number, withNail: boolean, rNail = 0) {
-    const geo = new THREE.CylinderGeometry(rEnd, rStart, 1, 24, 1, false);
-    geo.translate(0, 0.5, 0);
-    this.mesh = new THREE.Mesh(geo, skin);
-    this.mesh.scale.set(1, 1, thick);
-    this.joint = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), skin);
-    this.joint.scale.set(rStart * 1.01, rStart * 1.01, rStart * 1.01 * thick);
-    this.group.add(this.mesh, this.joint);
-    if (withNail) {
-      // Smooth rounded human fingertip dome at the distal end
-      this.tipCap = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), skin);
-      this.tipCap.scale.set(rEnd * 1.0, rEnd * 1.08, rEnd * 0.96 * thick);
-      this.group.add(this.tipCap);
+  nail: THREE.Mesh;
+  private geo: THREE.BufferGeometry;
+  private radii: number[];
+  private thick: number;
+  private readonly nRadial = 16;
+  private readonly segSteps = [5, 4, 5]; // 14 shaft rings + 5 dome rings = 19 rings
+  private readonly domeAngles = [0.0, 0.35, 0.72, 1.10, 1.48];
+  private readonly totalRings: number;
+  private centers: THREE.Vector3[] = [];
+  private ringRadii: number[] = [];
 
-      // Subtle curved natural fingernail resting flush on the dorsal fingertip
-      this.nail = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 20, 14),
-        new THREE.MeshPhysicalMaterial({
-          color: '#eac8b8',
-          roughness: 0.28,
-          clearcoat: 0.75,
-          clearcoatRoughness: 0.22,
-        })
-      );
-      this.nail.scale.set(rNail * 0.72, rNail * 1.08, rNail * 0.14);
-      this.group.add(this.nail);
+  constructor(skin: THREE.Material, radii: number[], thick: number) {
+    this.radii = radii;
+    this.thick = thick;
+    this.totalRings = this.segSteps.reduce((a, b) => a + b, 0) + this.domeAngles.length;
+    for (let i = 0; i < this.totalRings; i++) {
+      this.centers.push(new THREE.Vector3());
+      this.ringRadii.push(0.2);
     }
+
+    const vertCount = this.totalRings * this.nRadial;
+    const positions = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+    for (let r = 0; r < this.totalRings - 1; r++) {
+      for (let c = 0; c < this.nRadial; c++) {
+        const cNext = (c + 1) % this.nRadial;
+        const a = r * this.nRadial + c;
+        const b = (r + 1) * this.nRadial + c;
+        const d = (r + 1) * this.nRadial + cNext;
+        const e = r * this.nRadial + cNext;
+        indices.push(a, b, d, a, d, e);
+      }
+    }
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.geo.setIndex(indices);
+    this.mesh = new THREE.Mesh(this.geo, skin);
+    this.group.add(this.mesh);
+
+    const rNail = radii[3];
+    this.nail = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 12),
+      new THREE.MeshPhysicalMaterial({
+        color: '#ebc9b8',
+        roughness: 0.28,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.22,
+      })
+    );
+    this.nail.scale.set(rNail * 0.72, rNail * 1.05, rNail * 0.14);
+    this.group.add(this.nail);
   }
-  pose(a: THREE.Vector3, b: THREE.Vector3, rEnd: number, thick: number) {
-    const dir = b.clone().sub(a);
-    const len = Math.max(1e-4, dir.length());
-    this.group.position.copy(a);
-    this.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    const shaftLen = this.tipCap ? Math.max(0.05, len - rEnd * 0.55) : len;
-    this.mesh.scale.y = shaftLen;
-    if (this.tipCap) this.tipCap.position.set(0, shaftLen, 0);
-    if (this.nail) this.nail.position.set(0, shaftLen * 0.74, rEnd * 0.88 * thick);
+
+  pose(pts: THREE.Vector3[]) {
+    // Extend ring 0 slightly back inside the palm so finger base blends seamlessly with zero gap
+    const baseDir = pts[1].clone().sub(pts[0]).normalize();
+    const p0Embed = pts[0].clone().addScaledVector(baseDir, -0.22);
+    const chain = [p0Embed, pts[1], pts[2], pts[3]];
+
+    let idx = 0;
+    for (let seg = 0; seg < 3; seg++) {
+      const a = chain[seg];
+      const b = chain[seg + 1];
+      const r0 = this.radii[seg];
+      const r1 = this.radii[seg + 1];
+      const steps = this.segSteps[seg];
+      for (let k = 0; k < steps; k++) {
+        const t = k / steps;
+        this.centers[idx].lerpVectors(a, b, t);
+        // Very subtle anatomical knuckle warmth at joints without harsh bulges
+        const jointSoft = (seg > 0 && k === 0) ? 1.02 : 1.0;
+        this.ringRadii[idx] = (r0 + (r1 - r0) * t) * jointSoft;
+        idx++;
+      }
+    }
+
+    const tipDir = pts[3].clone().sub(pts[2]).normalize();
+    const rTip = this.radii[3];
+    // Pull tip dome start slightly back so overall finger tip lands right on pts[3]
+    const domeBase = pts[3].clone().addScaledVector(tipDir, -rTip * 0.55);
+    for (let k = 0; k < this.domeAngles.length; k++) {
+      const ang = this.domeAngles[k];
+      this.centers[idx].copy(domeBase).addScaledVector(tipDir, rTip * 0.92 * Math.sin(ang));
+      this.ringRadii[idx] = Math.max(0.015, rTip * Math.cos(ang));
+      idx++;
+    }
+
+    const posAttr = this.geo.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const tang = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 0, 1);
+    const side = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    let vPtr = 0;
+
+    for (let r = 0; r < this.totalRings; r++) {
+      const c = this.centers[r];
+      const rad = this.ringRadii[r];
+      if (r === 0) tang.subVectors(this.centers[1], this.centers[0]);
+      else if (r === this.totalRings - 1) tang.subVectors(this.centers[r], this.centers[r - 1]);
+      else tang.subVectors(this.centers[r + 1], this.centers[r - 1]);
+      tang.normalize();
+
+      side.crossVectors(tang, up);
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      else side.normalize();
+      normal.crossVectors(side, tang).normalize();
+
+      for (let j = 0; j < this.nRadial; j++) {
+        const theta = (j / this.nRadial) * Math.PI * 2;
+        const cs = Math.cos(theta) * rad;
+        const sn = Math.sin(theta) * rad * this.thick;
+        arr[vPtr++] = c.x + side.x * cs + normal.x * sn;
+        arr[vPtr++] = c.y + side.y * cs + normal.y * sn;
+        arr[vPtr++] = c.z + side.z * cs + normal.z * sn;
+      }
+    }
+    posAttr.needsUpdate = true;
+    this.geo.computeVertexNormals();
+
+    // Place fingernail flush on dorsal distal phalanx
+    const nailPos = pts[2].clone().lerp(pts[3], 0.66);
+    const nailSide = new THREE.Vector3().crossVectors(tipDir, up);
+    if (nailSide.lengthSq() < 1e-6) nailSide.set(1, 0, 0);
+    else nailSide.normalize();
+    const nailNorm = new THREE.Vector3().crossVectors(nailSide, tipDir).normalize();
+    this.nail.position.copy(nailPos).addScaledVector(nailNorm, rTip * 0.86 * this.thick);
+    this.nail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tipDir);
   }
 }
 
 /**
- * Builds a single seamless, organically sculpted human palm mesh from a subdivided sphere:
- * tapers naturally into the wrist, widens across the metacarpals, curves down toward the pinky
- * knuckle, and integrates gentle thenar/hypothenar fullness with zero flat box edges.
+ * Dynamic 3D thumb-index skin web (purlicue) built as a smooth double-sided organic cushion mesh
+ * bridging the radial palm edge to the thumb's inner shaft so wide reaches never detach.
  */
-function buildSculptedPalmGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 48, 36);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i);
-    const uy = pos.getY(i);
-    const uz = pos.getZ(i);
-    const t = (uy + 1) * 0.5; // 0 = wrist, 1 = knuckle ridge
+class ThumbWeb {
+  mesh: THREE.Mesh;
+  private geo: THREE.BufferGeometry;
+  private readonly nu = 8;
+  private readonly nv = 10;
 
-    // Smooth anatomical width: narrower at wrist, fuller across palm & knuckles
-    const widthScale = 1.02 + 0.44 * Math.sin(Math.min(1, t * 1.12) * Math.PI * 0.72);
-    let x = ux * widthScale;
-
-    // Gentle knuckle arch: highest near index/middle, sloping smoothly toward pinky (+x)
-    const pinkySlope = ux > 0 ? -0.26 * ux * ux * Math.pow(t, 1.35) : -0.05 * ux * ux * Math.pow(t, 1.35);
-    let y = uy * 1.56 + 0.04 + pinkySlope;
-
-    // Subtle organic fullness on the dorsal arch and palmar pads
-    const thenarBulge = Math.exp(-Math.pow((ux + 0.68) / 0.42, 2) - Math.pow((uy + 0.22) / 0.55, 2));
-    const hypoBulge = Math.exp(-Math.pow((ux - 0.72) / 0.36, 2) - Math.pow((uy + 0.28) / 0.52, 2));
-    let z = uz * (0.44 - 0.05 * t) + 0.04 * Math.max(0, 1 - ux * ux - uy * uy);
-    if (uz < 0) z -= 0.08 * thenarBulge + 0.05 * hypoBulge;
-    x -= 0.08 * thenarBulge * (ux < 0 ? 1 : 0);
-
-    pos.setXYZ(i, x, y, z);
+  constructor(skin: THREE.Material) {
+    const vertCount = this.nv * this.nu;
+    const positions = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+    for (let v = 0; v < this.nv - 1; v++) {
+      for (let u = 0; u < this.nu; u++) {
+        const uNext = (u + 1) % this.nu;
+        const a = v * this.nu + u;
+        const b = (v + 1) * this.nu + u;
+        const d = (v + 1) * this.nu + uNext;
+        const e = v * this.nu + uNext;
+        indices.push(a, b, d, a, d, e);
+      }
+    }
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.geo.setIndex(indices);
+    this.mesh = new THREE.Mesh(this.geo, skin);
   }
+
+  pose(thumbPts: THREE.Vector3[], indexRoot: THREE.Vector3) {
+    // Bridge smoothly from radial palm side (-1.10, -0.45..+0.95) across to thumb shaft (pts[0]..pts[1])
+    const posAttr = this.geo.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const pThumb = new THREE.Vector3();
+    const pPalm = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    const span = new THREE.Vector3();
+    let ptr = 0;
+
+    for (let iv = 0; iv < this.nv; iv++) {
+      const t = iv / (this.nv - 1); // 0 = near wrist/thenar, 1 = curved web edge between thumb & index
+      pThumb.lerpVectors(thumbPts[0], thumbPts[1], Math.min(1, t * 0.95));
+      pPalm.set(
+        -0.95 - 0.28 * t,
+        -0.55 + (indexRoot.y - 0.15 + 0.55) * t,
+        -0.02 + 0.04 * t
+      );
+      center.lerpVectors(pThumb, pPalm, 0.5);
+      // Slight concave dip at the top web margin (t -> 1) like real human skin webbing
+      const dip = Math.sin(t * Math.PI) * 0.12;
+      center.y -= dip * 0.5;
+      span.subVectors(pPalm, pThumb);
+      const halfSpan = Math.max(0.18, span.length() * 0.52);
+      const dir = span.lengthSq() > 1e-6 ? span.normalize() : new THREE.Vector3(1, 0, 0);
+      const thickness = (0.28 - 0.14 * t) * Math.sin(Math.min(1, 0.15 + 0.85 * (1 - t * 0.45)) * Math.PI * 0.5);
+
+      for (let iu = 0; iu < this.nu; iu++) {
+        const ang = (iu / this.nu) * Math.PI * 2;
+        const cx = Math.cos(ang) * halfSpan;
+        const cz = Math.sin(ang) * thickness;
+        arr[ptr++] = center.x + dir.x * cx;
+        arr[ptr++] = center.y + dir.y * cx;
+        arr[ptr++] = center.z + cz;
+      }
+    }
+    posAttr.needsUpdate = true;
+    this.geo.computeVertexNormals();
+  }
+}
+
+/**
+ * Single continuous lofted human palm + wrist + forearm mesh:
+ * broad & arched across all 4 knuckles (never an egg, never a flat box), tapering smoothly through
+ * the wrist into the forearm with zero seams.
+ */
+function buildPalmForearmGeometry(): THREE.BufferGeometry {
+  const nv = 30;
+  const nu = 32;
+  const positions = new Float32Array(nv * nu * 3);
+  const indices: number[] = [];
+
+  let ptr = 0;
+  for (let iv = 0; iv < nv; iv++) {
+    const v = iv / (nv - 1); // 0 = forearm bottom, 0.28 = wrist, 0.86 = knuckle ridge, 1.0 = knuckle cap
+    let wL: number;
+    let wR: number;
+    let th: number;
+    let yBase: number;
+    let topWeight = 0;
+
+    if (v < 0.28) {
+      // Forearm gently tapering into wrist (y: -6.8 -> -1.55)
+      const t = v / 0.28;
+      const w = 1.18 - 0.22 * t;
+      wL = w;
+      wR = w;
+      th = 0.62 - 0.18 * t;
+      yBase = -6.8 + t * 5.25;
+      topWeight = 0;
+    } else if (v < 0.86) {
+      // Palm widening smoothly from wrist (-1.55) to broad knuckle ridge (+1.32)
+      const t = (v - 0.28) / 0.58;
+      wL = 0.96 + 0.54 * Math.sin(t * Math.PI * 0.56) + 0.10 * t;
+      wR = 0.94 + 0.48 * Math.sin(t * Math.PI * 0.56) + 0.08 * t;
+      th = 0.44 - 0.07 * t;
+      yBase = -1.55 + t * 2.87;
+      topWeight = Math.pow(t, 1.4);
+    } else {
+      // Smooth rounded dome cap over the knuckle ridge (v: 0.86 -> 1.0)
+      const s = (v - 0.86) / 0.14;
+      const ang = s * (Math.PI / 2);
+      const rCap = Math.cos(ang);
+      wL = 1.56 * (0.20 + 0.80 * rCap);
+      wR = 1.48 * (0.20 + 0.80 * rCap);
+      th = 0.37 * rCap;
+      yBase = 1.32 + 0.20 * Math.sin(ang);
+      topWeight = 1.0;
+    }
+
+    for (let iu = 0; iu < nu; iu++) {
+      const u = (iu / nu) * Math.PI * 2;
+      const cu = Math.cos(u);
+      const su = Math.sin(u);
+      // Soft superellipse cross-section for natural human palm fullness without flat box edges
+      const sx = Math.sign(cu) * Math.pow(Math.abs(cu), 0.90);
+      const sz = Math.sign(su) * Math.pow(Math.abs(su), 0.94);
+      const x = sx * (sx >= 0 ? wR : wL);
+      // Natural curved knuckle arch: highest near index/middle, sloping smoothly down toward pinky (+x)
+      const arch = (-0.22 * Math.max(0, sx) * Math.max(0, sx) - 0.05 * Math.max(0, -sx) * Math.max(0, -sx)) * topWeight;
+      const y = yBase + arch;
+      const dorsalArch = 0.06 * (1 - sx * sx) * topWeight;
+      const z = sz * th + dorsalArch;
+      positions[ptr++] = x;
+      positions[ptr++] = y;
+      positions[ptr++] = z;
+    }
+  }
+
+  for (let iv = 0; iv < nv - 1; iv++) {
+    for (let iu = 0; iu < nu; iu++) {
+      const iu2 = (iu + 1) % nu;
+      const a = iv * nu + iu;
+      const b = (iv + 1) * nu + iu;
+      const d = (iv + 1) * nu + iu2;
+      const e = iv * nu + iu2;
+      indices.push(a, b, d, a, d, e);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
@@ -310,89 +524,52 @@ class HandRig {
   fingerPts: THREE.Vector3[][] = [];
   fingerSm: THREE.Vector3[][] = [[], [], [], []];
   thumbSm: THREE.Vector3[] = [];
-  fingers: Segment[][] = [];
-  thumb: Segment[] = [];
+  fingers: ContinuousFinger[] = [];
+  thumb!: ContinuousFinger;
   thumbPts: THREE.Vector3[] = [];
-  knuckleMeshes: THREE.Mesh[] = [];
-  thenarMesh!: THREE.Mesh;
-  webMesh!: THREE.Mesh;
+  thumbWeb!: ThumbWeb;
   rings: THREE.Mesh[] = [];
 
   constructor(skin: THREE.Material) {
     this.root.add(this.inner);
     const add = (m: THREE.Object3D) => this.inner.add(m);
-    const ellip = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 22), skin);
-      m.position.set(x, y, z);
-      m.scale.set(sx, sy, sz);
-      add(m);
-      return m;
-    };
 
-    // Single seamless sculpted human palm (no flat box face, no protruding spheres)
-    const palmMesh = new THREE.Mesh(buildSculptedPalmGeometry(), skin);
-    palmMesh.position.set(0, 0.02, 0.02);
-    add(palmMesh);
+    // Single seamless sculpted palm + wrist + forearm mesh
+    const palmArm = new THREE.Mesh(buildPalmForearmGeometry(), skin);
+    add(palmArm);
 
-    // Dynamic soft thumb-index web (purlicue) that stretches smoothly between thumb MCP and index base
-    this.webMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), skin);
-    this.webMesh.scale.set(0.32, 0.55, 0.20);
-    add(this.webMesh);
-
-    // Soft internal thenar anchor (sits seamlessly inside radial palm)
-    this.thenarMesh = ellip(-0.92, -0.45, -0.04, 0.48, 0.72, 0.34);
-
-    // Anatomical oval wrist and gently tapered forearm
-    ellip(0.0, -1.48, -0.04, 0.98, 0.62, 0.44);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.16, 6.2, 32), skin);
-    arm.position.set(0.0, -4.58, -0.10);
-    arm.scale.set(1.0, 1.0, 0.64);
-    add(arm);
-
-    // Subtle MCP knuckles seated inside the sculpted palm contour
-    for (let i = 0; i < 4; i++) {
-      const k = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), skin);
-      k.position.set(KNUCKLE_X[i], KNUCKLE_Y[i], 0.06);
-      k.scale.set(FINGER_R[i] * 1.02, FINGER_R[i] * 1.00, FINGER_R[i] * 0.88);
-      add(k);
-      this.knuckleMeshes.push(k);
-    }
-
-    // Sleek coloured wrist band to tell left/right hands apart
+    // Sleek coloured wrist band to distinguish left/right hands
     const cuffWrap = new THREE.Group();
-    cuffWrap.position.set(0.0, -2.25, -0.07);
-    cuffWrap.scale.set(1.02, 1.0, 0.68);
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.94, 0.085, 14, 40), this.cuffMat);
+    cuffWrap.position.set(0.0, -2.35, -0.02);
+    cuffWrap.scale.set(1.02, 1.0, 0.56);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.085, 14, 40), this.cuffMat);
     cuff.rotation.x = Math.PI / 2;
     cuffWrap.add(cuff);
     add(cuffWrap);
 
-    // fingers (tapered human phalanges with rounded fingertips & nails)
+    // 4 continuous seamless fingers (index..pinky)
     for (let i = 0; i < 4; i++) {
       const total = FINGER_TOTAL[i];
       const r0 = FINGER_R[i];
-      const radii = [0, 1, 2, 3].map((j) => r0 * (1 - 0.30 * (j / 3)));
-      const segs = [0, 1, 2].map((j) => {
-        const s = new Segment(skin, radii[j], radii[j + 1], 0.86, j === 2, radii[2]);
-        add(s.group);
-        return s;
-      });
-      this.fingers.push(segs);
-      const root = new THREE.Vector3(KNUCKLE_X[i], KNUCKLE_Y[i], 0.10);
+      const radii = [0, 1, 2, 3].map((j) => r0 * (1 - 0.28 * (j / 3)));
+      const finger = new ContinuousFinger(skin, radii, 0.86);
+      add(finger.group);
+      this.fingers.push(finger);
+
+      const root = new THREE.Vector3(KNUCKLE_X[i], KNUCKLE_Y[i], 0.05);
       const lens = FINGER_SPLIT.map((f) => f * total);
       const pts = [root.clone()];
       for (let j = 0; j < 3; j++) pts.push(pts[j].clone().add(new THREE.Vector3(0, lens[j] * 0.9, j === 0 ? lens[j] * 0.4 : -0.05)));
       this.fingerPts.push(pts);
     }
 
-    // thumb (naturally rooted at radial palm border with rounded tip & nail)
+    // Continuous seamless thumb + dynamic 3D skin webbing
     this.thumbPts = [THUMB_BASE.clone()];
     for (let j = 0; j < 3; j++) this.thumbPts.push(this.thumbPts[j].clone().add(new THREE.Vector3(-0.3, THUMB_LEN[j] * 0.9, 0.08)));
-    for (let j = 0; j < 3; j++) {
-      const s = new Segment(skin, THUMB_R[j], THUMB_R[j + 1], 0.88, j === 2, THUMB_R[3]);
-      add(s.group);
-      this.thumb.push(s);
-    }
+    this.thumb = new ContinuousFinger(skin, THUMB_R, 0.88);
+    add(this.thumb.group);
+    this.thumbWeb = new ThumbWeb(skin);
+    add(this.thumbWeb.mesh);
   }
 
   dispose() {
@@ -748,48 +925,31 @@ export function HandFingering3D({
           const baseKnuckleX = KNUCKLE_X[f];
           let kx = baseKnuckleX;
           // knuckles stay fixed: a real palm does not change shape
-          const knucklePos = new THREE.Vector3(kx, KNUCKLE_Y[f], 0.06);
+          const knucklePos = new THREE.Vector3(kx, KNUCKLE_Y[f], 0.05);
           rig.fingerPts[f][0].copy(knucklePos);
-          if (rig.knuckleMeshes[f]) rig.knuckleMeshes[f].position.copy(knucklePos);
 
           const pts = rig.fingerPts[f];
           solveChain(pts, lens, target, s.down[f + 1] ? 1.14 : 1.04);
           if (s.down[f + 1]) rig.fingerSm[f].length = 0; // on its key: no trailing, exactly there
           followThrough(rig.fingerSm[f], pts, lens, dt);
-          const r0 = FINGER_R[f];
-          const radii = [0, 1, 2, 3].map((j) => r0 * (1 - 0.30 * (j / 3)));
-          rig.fingers[f].forEach((seg, j) => seg.pose(pts[j], pts[j + 1], radii[j + 1], 0.86));
+          rig.fingers[f].pose(pts);
         }
 
         // Pose thumb
         {
           const target = tipLocal(0);
           // Keep thumb CMC root anchored inside the radial palm so it never detaches on wide reaches
-          const abductX = Math.max(-0.18, Math.min(0.08, (target.x - THUMB_BASE.x) * 0.10));
-          const abductY = Math.max(-0.15, Math.min(0.25, (target.y - 2.6) * 0.12));
+          const abductX = Math.max(-0.16, Math.min(0.08, (target.x - THUMB_BASE.x) * 0.10));
+          const abductY = Math.max(-0.12, Math.min(0.22, (target.y - 2.6) * 0.10));
           const thumbRoot = new THREE.Vector3(THUMB_BASE.x + abductX, THUMB_BASE.y + abductY, THUMB_BASE.z);
           rig.thumbPts[0].copy(thumbRoot);
-          if (rig.thenarMesh) {
-            rig.thenarMesh.position.set(-0.92 + abductX * 0.4, -0.45 + abductY * 0.35, -0.04);
-          }
 
           const pts = rig.thumbPts;
-          solveChain(pts, THUMB_LEN, target, s.down[0] ? 1.14 : 1.04);
+          solveChain(pts, THUMB_LEN, target, s.down[0] ? 1.16 : 1.04);
           if (s.down[0]) rig.thumbSm.length = 0;
           followThrough(rig.thumbSm, pts, THUMB_LEN, dt);
-          rig.thumb.forEach((seg, j) => seg.pose(pts[j], pts[j + 1], THUMB_R[j + 1], 0.88));
-
-          // Stretch thumb-index skin web (purlicue) dynamically between thumb MCP (pts[1]) and index base
-          if (rig.webMesh) {
-            const idxAnchor = new THREE.Vector3(KNUCKLE_X[0] + 0.08, KNUCKLE_Y[0] - 0.52, 0.0);
-            const thumbMid = pts[0].clone().lerp(pts[1], 0.78);
-            const webCenter = thumbMid.clone().lerp(idxAnchor, 0.48);
-            const webDir = idxAnchor.clone().sub(thumbMid);
-            const webLen = Math.max(0.45, webDir.length());
-            rig.webMesh.position.copy(webCenter);
-            rig.webMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), webDir.normalize());
-            rig.webMesh.scale.set(0.30, webLen * 0.52, 0.22);
-          }
+          rig.thumb.pose(pts);
+          rig.thumbWeb.pose(pts, rig.fingerPts[0][0]);
         }
 
         // soft contact shadow on the keys

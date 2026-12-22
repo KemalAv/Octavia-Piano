@@ -157,7 +157,7 @@ const HpMeter = ({ hp }: { hp: number }) => {
     <div className="flex flex-col items-center justify-center min-w-[180px] px-2 relative pt-1 pb-4">
       <div className="flex items-center justify-between w-full text-[9px] font-black uppercase tracking-wider text-slate-300 mb-1">
         <div className="flex items-center gap-1">
-          <span className="text-rose-500 animate-pulse font-extrabold text-[11px]">♥</span>
+          <span className="text-rose-500 font-extrabold text-[11px]">♥</span>
           <span>HP</span>
         </div>
         <div className="font-mono font-bold text-slate-400">
@@ -316,7 +316,7 @@ const TopBar: React.FC<TopBarProps> = memo((props) => {
           </button>
           <div className="h-8 w-px bg-white/10 mx-1"></div>
           <div className="text-xl font-black text-cyan-400 italic tracking-tighter uppercase ml-2 select-none">
-            BT Offset
+            Audio Offset
           </div>
         </div>
 

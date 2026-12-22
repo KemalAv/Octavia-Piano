@@ -422,16 +422,30 @@ export const Settings: React.FC<SettingsProps> = (props) => {
   const gameplayPresetSelected = "bg-violet-500/80 border-violet-400 shadow-lg scale-105 ring-2 ring-violet-400";
   const gameplayPresetUnselected = "bg-slate-700/50 border-slate-600 hover:bg-slate-700 hover:border-slate-500";
 
-  const [activeSettingsTab, setActiveSettingsTab] = useState<'gameplay' | 'midi' | 'audio' | 'theme' | 'all'>('gameplay');
+  const resolveSettingsTab = (target?: string): 'gameplay' | 'midi' | 'audio' | 'theme' | 'all' => {
+    if (typeof target !== 'string' || !target) return 'gameplay';
+    const tLow = target.toLowerCase();
+    if (tLow.includes('offset') || tLow.includes('audio') || tLow.includes('latency') || tLow.includes('volume') || tLow.includes('metronome')) {
+      return 'audio';
+    }
+    if (tLow.includes('midi') || tLow.includes('mic') || tLow.includes('input') || tLow.includes('acoustic') || tLow.includes('drum-mapping') || tLow.includes('control') || tLow.includes('qwerty')) {
+      return 'midi';
+    }
+    if (tLow.includes('theme') || tLow.includes('color') || tLow.includes('bg') || tLow.includes('background') || tLow.includes('appearance')) {
+      return 'theme';
+    }
+    if (tLow.includes('view') || tLow.includes('display') || tLow.includes('label') || tLow.includes('fingering') || tLow.includes('hand') || tLow.includes('zoom') || tLow.includes('visual') || tLow.includes('gameplay') || tLow.includes('piano-range')) {
+      return 'gameplay';
+    }
+    return 'gameplay';
+  };
+
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'gameplay' | 'midi' | 'audio' | 'theme' | 'all'>(() => resolveSettingsTab(initialScrollTarget));
   const [settingsSearch, setSettingsSearch] = useState('');
 
   useEffect(() => {
     if (typeof initialScrollTarget === 'string' && initialScrollTarget) {
-      if (initialScrollTarget.includes('offset') || initialScrollTarget.includes('audio') || initialScrollTarget.includes('latency')) {
-        setActiveSettingsTab('audio');
-      } else {
-        setActiveSettingsTab('all');
-      }
+      setActiveSettingsTab(resolveSettingsTab(initialScrollTarget));
     }
   }, [initialScrollTarget]);
 

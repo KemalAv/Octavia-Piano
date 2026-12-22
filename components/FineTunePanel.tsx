@@ -391,7 +391,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
           }
           songsToTune.push(s);
         } catch (err: any) {
-          setProgressLog(prev => [...prev, `⚠️ Error loading ${s.title}: ${err.message}`]);
+          setProgressLog(prev => [...prev, `[WARN] Error loading ${s.title}: ${err.message}`]);
         }
       }
 
@@ -486,10 +486,10 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
 
       setWeights(bestWeights);
       setErrorStats({ startError, endError: bestError });
-      setProgressLog(prev => [...prev, `🎉 Calibration finished successfully!`]);
+      setProgressLog(prev => [...prev, `[DONE] Calibration finished successfully!`]);
 
       // Calibration finished: keep weights in state for live workbench display
-      setProgressLog(prev => [...prev, `💡 Use "Copy Weights JSON" to copy the weights into your code.`]);
+      setProgressLog(prev => [...prev, `[TIP] Use "Copy Weights JSON" to copy the weights into your code.`]);
 
       // Recalculate scores for local display list
       const finalSongs = [...activeSet];
@@ -511,7 +511,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
       setSongs(finalSongs);
 
     } catch (e: any) {
-      setProgressLog(prev => [...prev, `❌ FATAL CALIBRATION ERROR: ${e.message}`]);
+      setProgressLog(prev => [...prev, `[ERROR] FATAL CALIBRATION ERROR: ${e.message}`]);
     } finally {
       setCalibrating(false);
     }
@@ -555,7 +555,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-800 pb-4 mb-6">
         <div>
           <h1 className="text-3xl font-black text-yellow-400 flex items-center gap-2 tracking-tight">
-            <span>⚙️</span> DIFFICULTY ENGINE WORKBENCH
+            <svg className="w-7 h-7 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> DIFFICULTY ENGINE WORKBENCH
           </h1>
           <p className="text-sm text-slate-400">
             Tune physiological parameters to balance Chopin etudes, rapid kick drums, limb coordination, and physical exhaustion scores.
@@ -575,13 +575,13 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
           onClick={() => setActiveTab('piano')}
           className={`flex-1 md:flex-none px-6 py-2.5 rounded-lg font-extrabold text-sm transition-all ${activeTab === 'piano' ? 'bg-yellow-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-slate-200'}`}
         >
-          🎹 PIANO CALIBRATION
+          <span className="inline-flex items-center justify-center gap-2"><svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v10M11 4v10M15 4v10M19 4v10M9 14v6M15 14v6"/></svg><span>PIANO CALIBRATION</span></span>
         </button>
         <button
           onClick={() => setActiveTab('drum')}
           className={`flex-1 md:flex-none px-6 py-2.5 rounded-lg font-extrabold text-sm transition-all ${activeTab === 'drum' ? 'bg-yellow-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-slate-200'}`}
         >
-          🥁 DRUM CALIBRATION
+          <span className="inline-flex items-center justify-center gap-2"><svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="9" rx="9" ry="4"/><path d="M3 9v6c0 2.2 4 4 9 4s9-1.8 9-4V9"/><path d="m7 4 5 5 5-5"/></svg><span>DRUM CALIBRATION</span></span>
         </button>
       </div>
 
@@ -592,7 +592,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
         <div className="lg:col-span-5 bg-slate-900 border border-slate-800/80 p-6 rounded-2xl shadow-xl space-y-6">
           <div className="flex justify-between items-center border-b border-slate-800 pb-3">
             <h2 className="text-xl font-bold text-slate-100 flex items-center gap-1.5">
-              <span>🦾</span> Biomechanical Coefficients
+              <svg className="w-5 h-5 text-yellow-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg> Biomechanical Coefficients
             </h2>
             <div className="flex gap-2">
               <button
@@ -817,13 +817,13 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
               onClick={recalculateScores}
               className="flex-1 bg-yellow-500 hover:bg-yellow-400 text-slate-950 font-extrabold text-xs py-3 rounded-lg transition"
             >
-              🔄 Recalculate Set
+              <span className="inline-flex items-center justify-center gap-1.5"><svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Recalculate Set</span></span>
             </button>
             <button
               onClick={handleSaveWeights}
               className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-100 font-extrabold text-xs py-3 rounded-lg border border-slate-700 transition"
             >
-              💾 Save Tuning
+              <span className="inline-flex items-center justify-center gap-1.5"><svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>Save Tuning</span></span>
             </button>
           </div>
         </div>
@@ -835,7 +835,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
           <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-                <span>🤖</span> Mathematical Optimization Set
+                <svg className="w-5 h-5 text-cyan-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> Mathematical Optimization Set
               </h2>
               <button
                 onClick={handleRunCalibration}
@@ -889,7 +889,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
             {/* Copy & Paste Workbench */}
             <div className="bg-slate-950/60 border border-slate-800 p-4 rounded-xl space-y-3">
               <p className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                <span>📋</span> Clipboard & Sync Tools
+                <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg> Clipboard & Sync Tools
               </p>
 
               <div className="grid grid-cols-2 gap-3">
@@ -907,7 +907,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
                   }}
                   className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold py-2 px-3 rounded-lg border border-slate-700 transition flex items-center justify-center gap-1.5"
                 >
-                  <span>📋</span> Copy Scores List
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg> Copy Scores List
                 </button>
 
                 <button
@@ -917,7 +917,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
                   }}
                   className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold py-2 px-3 rounded-lg border border-slate-700 transition flex items-center justify-center gap-1.5"
                 >
-                  <span>⚙️</span> Copy Weights JSON
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg> Copy Weights JSON
                 </button>
               </div>
 
@@ -971,7 +971,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
                   }}
                   className="bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-300 text-[10px] font-bold py-1 px-2.5 rounded border border-slate-700 transition"
                 >
-                  🎯 Set Targets = Current
+                  <span className="inline-flex items-center gap-1"><svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Set Targets = Current</span></span>
                 </button>
               </div>
             </div>
@@ -981,7 +981,7 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
           <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl flex flex-col min-h-[40vh]">
             <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
               <h3 className="text-lg font-bold text-slate-100 flex items-center gap-1.5">
-                <span>📂</span> Reference Songs List
+                <svg className="w-5 h-5 text-slate-300 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Reference Songs List
               </h3>
               <button
                 onClick={handleApplyToDatabase}
@@ -1001,8 +1001,8 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
                   onChange={(e) => setRankedFilter(e.target.value as 'ranked' | 'all')}
                   className="bg-slate-900 border border-slate-800 text-slate-200 text-xs font-semibold py-2 px-3 rounded-lg focus:outline-none focus:border-yellow-500 cursor-pointer"
                 >
-                  <option value="ranked">🏆 Ranked Only</option>
-                  <option value="all">🌐 All Songs (Ranked & Custom)</option>
+                  <option value="ranked">Ranked Only</option>
+                  <option value="all">All Songs (Ranked & Custom)</option>
                 </select>
               </div>
               <div className="flex-1 flex flex-col gap-1">
@@ -1012,17 +1012,17 @@ export const FineTunePanel: React.FC<FineTunePanelProps> = ({ onBack, instrument
                   onChange={(e) => setSortBy(e.target.value as any)}
                   className="bg-slate-900 border border-slate-800 text-slate-200 text-xs font-semibold py-2 px-3 rounded-lg focus:outline-none focus:border-yellow-500 cursor-pointer"
                 >
-                  <option value="difficulty_asc">📈 Difficulty: Low to High</option>
-                  <option value="difficulty_desc">📉 Difficulty: High to Low</option>
-                  <option value="title">🔤 Title (A-Z)</option>
-                  <option value="score_desc">⚡ Score (Highest First)</option>
+                  <option value="difficulty_asc">Difficulty: Low to High</option>
+                  <option value="difficulty_desc">Difficulty: High to Low</option>
+                  <option value="title">Title (A-Z)</option>
+                  <option value="score_desc">Score (Highest First)</option>
                 </select>
               </div>
             </div>
 
             {isLoadingSongs ? (
               <div className="flex-grow flex items-center justify-center py-12 text-slate-500 text-sm font-semibold animate-pulse">
-                <span>🔄 Fetching Reference Songlist...</span>
+                <span className="inline-flex items-center gap-2"><svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span>Fetching Reference Songlist...</span></span>
               </div>
             ) : displayedSongs.length === 0 ? (
               <div className="flex-grow flex items-center justify-center py-12 text-slate-500 text-sm font-semibold text-center">

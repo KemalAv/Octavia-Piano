@@ -6,7 +6,7 @@ import { supabase } from '../supabaseClient';
 import { translations } from '../translations';
 
 interface SongSelectionProps {
-  onFileLoaded: (file: File | null, onlineSongId: string | null, isRanked: boolean | null, midiLink: string | null, midiOffset: number | null, backgroundUrl?: string | null, accuracyLevel?: number | null) => Promise<void>;
+  onFileLoaded: (file: File | null, onlineSongId: string | null, isRanked: boolean | null, midiLink: string | null, midiOffset: number | null, backgroundUrl?: string | null, accuracyLevel?: number | null, songMetadata?: SelectedSongMetadata | null) => Promise<void>;
   onSongSelected: () => void;
   onBack: () => void;
   loadedSongName: string | null;
@@ -81,7 +81,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
       try {
         const { data: songMetadata, error: metadataError } = await supabase
           .from('songs')
-          .select('id, title, file_path, is_ranked, midi_link, midi_offset, background_url') 
+          .select('id, title, file_path, is_ranked, midi_link, midi_offset, background_url, accuracy_level, artist, arranger, description, difficulty_level, difficulty_name, performance_score, uploader_id, created_at, total_notes, duration_sec, total_nps')
           .eq('id', songId)
           .single();
 
@@ -101,8 +101,36 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
           `${songMetadata.title}.${onlineExt}`, 
           { type: fileData?.type || (onlineExt === 'mid' ? 'audio/midi' : 'application/octet-stream') }
         );
+        let resolvedUploaderName: string | null = songMetadata.uploader_id ? songMetadata.uploader_id.substring(0, 8) : null;
+        if (songMetadata.uploader_id) {
+          const { data: profileData } = await supabase
+            .from('profiles')
+            .select('username')
+            .eq('id', songMetadata.uploader_id)
+            .single();
+          if (profileData?.username) {
+            resolvedUploaderName = profileData.username;
+          }
+        }
         const rawSongOffset = songMetadata.midi_offset !== null && songMetadata.midi_offset !== undefined ? Number(songMetadata.midi_offset) : null;
-        await onFileLoaded(file, songMetadata.id, songMetadata.is_ranked, songMetadata.midi_link, rawSongOffset !== null && !isNaN(rawSongOffset) ? rawSongOffset : null, songMetadata.background_url); 
+        await onFileLoaded(file, songMetadata.id, songMetadata.is_ranked, songMetadata.midi_link, rawSongOffset !== null && !isNaN(rawSongOffset) ? rawSongOffset : null, songMetadata.background_url, songMetadata.accuracy_level || null, {
+          id: songMetadata.id,
+          title: songMetadata.title,
+          artist: songMetadata.artist || null,
+          arranger: songMetadata.arranger || null,
+          description: songMetadata.description || null,
+          is_ranked: songMetadata.is_ranked,
+          midi_link: songMetadata.midi_link || null,
+          difficulty_level: songMetadata.difficulty_level ?? null,
+          difficulty_name: songMetadata.difficulty_name || null,
+          performance_score: songMetadata.performance_score ?? null,
+          uploader_id: songMetadata.uploader_id || null,
+          uploader_name: resolvedUploaderName,
+          created_at: songMetadata.created_at || null,
+          total_notes: songMetadata.total_notes ?? null,
+          duration_sec: songMetadata.duration_sec ?? null,
+          total_nps: songMetadata.total_nps ?? null,
+        }); 
         setActiveTab('online'); 
       } catch (err: unknown) {
         console.error("Error loading pre-selected online MIDI:", err);
@@ -310,7 +338,7 @@ const SongSelection: React.FC<SongSelectionProps> = memo(({
         {activeTab === 'online' && (
           <div className="flex-grow flex flex-col min-h-0">
             <OnlineSongBrowser 
-              onSongLoaded={(file, id, ranked, mLink, mOffset, bgUrl) => onFileLoaded(file, id, ranked, mLink, mOffset, bgUrl)} 
+              onSongLoaded={(file, id, ranked, mLink, mOffset, bgUrl, accLevel, meta) => onFileLoaded(file, id, ranked, mLink, mOffset, bgUrl, accLevel, meta)} 
               isLoading={isOnlineLoading}
               setLoadingState={setIsOnlineLoading}
               onGoToOnlineSong={onGoToOnlineSong}

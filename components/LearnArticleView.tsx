@@ -15,7 +15,7 @@ interface LearnArticleViewProps {
   appLanguage?: AppLanguage;
 }
 
-export type ChapterId = 'sheet' | 'falling' | 'fingering' | 'roblox' | 'theory' | 'exercises' | 'perfectpitch' | 'midieditor' | 'videos';
+export type ChapterId = 'beginner' | 'sheet' | 'falling' | 'fingering' | 'roblox' | 'theory' | 'exercises' | 'perfectpitch' | 'midieditor' | 'videos';
 
 export interface TutorialVideoItem {
   id: string;
@@ -498,6 +498,13 @@ export const CIRCLE_OF_FIFTHS_DATA: CircleKeyItem[] = [
 const ChapterIcon: React.FC<{ id: ChapterId; active: boolean }> = ({ id, active }) => {
   const stroke = active ? '#38bdf8' : '#64748b';
   switch (id) {
+    case 'beginner':
+      return (
+        <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="2">
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     case 'sheet':
       return (
         <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="2">
@@ -959,7 +966,7 @@ export const MiniPianoKeys: React.FC<{
 
 
 export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
-  initialChapter = 'sheet',
+  initialChapter = 'beginner',
   onBackToMainMenu,
   onLaunchInGamePractice,
   onLaunchCustomExercise,
@@ -972,6 +979,9 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
   const [selectedKey, setSelectedKey] = useState<string>('C');
   const [activeCircleKeyIndex, setActiveCircleKeyIndex] = useState<number>(0);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('all');
+  const [beginnerActiveMidi, setBeginnerActiveMidi] = useState<number | null>(60);
+  const [beginnerDemoActive, setBeginnerDemoActive] = useState<string | null>(null);
+  const beginnerTimersRef = useRef<number[]>([]);
   const articleScrollRef = useRef<HTMLElement>(null);
 
   // Labels inside the SVG figures are fitted to their panels (translations are often longer than English).
@@ -995,6 +1005,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
   const fingerName = (n: string) => L(n, FN_ID[n] ?? n, FN_ES[n] ?? n);
 
   const chapters: { id: ChapterId; num: string; step: number; label: string; sub: string; badge: string }[] = isId ? [
+    { id: 'beginner', num: '00', step: 0, label: 'Mulai dari Nol (Pemula Total)', sub: 'Cari Nada C, Nama Tuts, Jari 1-5 & Lagu Pertama', badge: 'START' },
     { id: 'sheet', num: '01', step: 1, label: 'Notasi Balok & Grand Staff', sub: 'Paranada, Kunci, Ritme & Ornamen', badge: 'NOTASI' },
     { id: 'falling', num: '02', step: 2, label: 'Falling Notes & Mode Tunggu', sub: 'Piano Roll, Hit Windows & Kalibrasi', badge: 'ENGINE' },
     { id: 'fingering', num: '03', step: 3, label: 'Biomekanika & Teknik Piano', sub: 'Postur, Teknik 3 Pedal & Tabel Jari', badge: 'TEKNIK' },
@@ -1005,6 +1016,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
     { id: 'midieditor', num: '08', step: 8, label: 'Editor MIDI & Sekuenser', sub: 'Piano Roll, Kuantisasi & Velocity', badge: 'PRODUKSI' },
     { id: 'videos', num: '09', step: 9, label: 'Referensi Video & Studi Kasus', sub: 'Kurasi Masterclass & Intisari Materi', badge: 'VIDEO' },
   ] : isEs ? [
+    { id: 'beginner', num: '00', step: 0, label: 'Empieza Desde Cero (Principiante)', sub: 'Do Central, Nombres, Dedos 1-5 y Primera Canción', badge: 'INICIO' },
     { id: 'sheet', num: '01', step: 1, label: 'Partituras y Gran Pentagrama', sub: 'Claves, Ritmo, Articulación y Ornamentos', badge: 'NOTACIÓN' },
     { id: 'falling', num: '02', step: 2, label: 'Notas Cayendo y Modo Espera', sub: 'Piano Roll, Ventana de Impacto y Sincronización', badge: 'MOTOR' },
     { id: 'fingering', num: '03', step: 3, label: 'Biomecánica y Técnica', sub: 'Postura, Pedales de Resonancia y Digitación', badge: 'TÉCNICA' },
@@ -1015,6 +1027,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
     { id: 'midieditor', num: '08', step: 8, label: 'Editor MIDI y Secuenciador', sub: 'Piano Roll, Cuantización y Velocidad', badge: 'PRODUCCIÓN' },
     { id: 'videos', num: '09', step: 9, label: 'Videoteca y Guía de Estudio', sub: 'Clases Magistrales y Puntos Clave', badge: 'VIDEO' },
   ] : [
+    { id: 'beginner', num: '00', step: 0, label: 'Start From Zero (Pure Beginner)', sub: 'Find Middle C, Note Names, Fingers 1-5 & First Song', badge: 'START' },
     { id: 'sheet', num: '01', step: 1, label: 'Sheet Music & Grand Staff', sub: 'Clefs, Rhythm, Ornaments & Form', badge: 'NOTATION' },
     { id: 'falling', num: '02', step: 2, label: 'Falling Notes & Wait Mode', sub: 'Piano Roll, Hit Windows & Sync Engine', badge: 'ENGINE' },
     { id: 'fingering', num: '03', step: 3, label: 'Biomechanics & Technique', sub: 'Posture, 3-Pedal Dynamics & Finger Tables', badge: 'TECHNIQUE' },
@@ -1238,6 +1251,38 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
       setIsAudioTonePlaying(false);
     }
   }, [getEarAudioContext, setEarAudioPlayingFor]);
+
+  const clearBeginnerTimers = useCallback(() => {
+    beginnerTimersRef.current.forEach((id) => window.clearTimeout(id));
+    beginnerTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => clearBeginnerTimers();
+  }, [clearBeginnerTimers]);
+
+  const playBeginnerKey = useCallback((midi: number) => {
+    setBeginnerActiveMidi(midi);
+    void playEarNoteSound(midi, 1.3, 0, false);
+  }, [playEarNoteSound]);
+
+  const playBeginnerSequence = useCallback((demoId: string, notes: { midi: number; delayMs: number; durSec?: number }[]) => {
+    clearBeginnerTimers();
+    setBeginnerDemoActive(demoId);
+    let maxEnd = 0;
+    notes.forEach(({ midi, delayMs, durSec = 0.7 }) => {
+      const tId = window.setTimeout(() => {
+        setBeginnerActiveMidi(midi);
+        void playEarNoteSound(midi, durSec, 0, false);
+      }, delayMs);
+      beginnerTimersRef.current.push(tId);
+      if (delayMs + durSec * 1000 > maxEnd) maxEnd = delayMs + durSec * 1000;
+    });
+    const endId = window.setTimeout(() => {
+      setBeginnerDemoActive(null);
+    }, maxEnd + 150);
+    beginnerTimersRef.current.push(endId);
+  }, [clearBeginnerTimers, playEarNoteSound]);
 
   const playEarIntervalSound = useCallback(async (rootMidi: number, semitones: number) => {
     setEarAudioPlayingFor(2.5);
@@ -1664,7 +1709,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
         >
           <div className="hidden md:flex items-center justify-between px-3.5 py-2.5 text-xs font-mono font-bold uppercase tracking-widest text-cyan-400 border-b border-slate-800/80 mb-2">
             <span>{isId ? 'MODUL KURIKULUM' : isEs ? 'MÓDULOS DEL CURSO' : 'CURRICULUM MODULES'}</span>
-            <span className="text-slate-500">01–08</span>
+            <span className="text-slate-500">00–09</span>
           </div>
           {chapters.map((ch, idx) => {
             const isActive = activeChapter === ch.id;
@@ -1714,6 +1759,366 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
           className="flex-grow overflow-y-auto p-6 md:p-10 pb-28 md:pb-36 custom-scrollbar space-y-10 min-h-0"
           style={{ backgroundColor: '#070a12' }}
         >
+          {/* ========================================================================= */}
+          {/* MODULE 00: START FROM ZERO (PURE BEGINNER PIANO) */}
+          {/* ========================================================================= */}
+          {activeChapter === 'beginner' && (() => {
+            const WHITE_KEYS = [
+              { midi: 60, note: 'C4', solfege: 'Do', desc: L('Middle C — always just LEFT of the 2 black keys!', 'Nada C Tengah — selalu tepat di KIRI grup 2 tuts hitam!', 'Do Central — ¡siempre a la IZQUIERDA de las 2 teclas negras!') },
+              { midi: 62, note: 'D4', solfege: 'Re', desc: L('Sits right in the middle of the 2 black keys.', 'Berada tepat di tengah-tengah grup 2 tuts hitam.', 'Está justo en medio de las 2 teclas negras.') },
+              { midi: 64, note: 'E4', solfege: 'Mi', desc: L('Sits just to the RIGHT of the 2 black keys.', 'Berada tepat di KANAN grup 2 tuts hitam.', 'Está justo a la DERECHA de las 2 teclas negras.') },
+              { midi: 65, note: 'F4', solfege: 'Fa', desc: L('Always sits just LEFT of the 3 black keys!', 'Selalu tepat di KIRI grup 3 tuts hitam!', '¡Siempre a la IZQUIERDA de las 3 teclas negras!') },
+              { midi: 67, note: 'G4', solfege: 'Sol', desc: L('Between the 1st and 2nd black key of the 3-group.', 'Di antara tuts hitam ke-1 dan ke-2 pada grup 3.', 'Entre la 1.ª y 2.ª tecla negra del grupo de 3.') },
+              { midi: 69, note: 'A4', solfege: 'La', desc: L('Between the 2nd and 3rd black key of the 3-group.', 'Di antara tuts hitam ke-2 dan ke-3 pada grup 3.', 'Entre la 2.ª y 3.ª tecla negra del grupo de 3.') },
+              { midi: 71, note: 'B4', solfege: 'Si', desc: L('Sits just to the RIGHT of the 3 black keys.', 'Berada tepat di KANAN grup 3 tuts hitam.', 'Está justo a la DERECHA de las 3 teclas negras.') },
+              { midi: 72, note: 'C5', solfege: 'Do (High)', desc: L('One octave higher — the pattern repeats again!', 'Satu oktaf lebih tinggi — polanya berulang lagi!', 'Una octava más alta: ¡el patrón vuelve a empezar!') },
+            ];
+            const BLACK_KEYS = [
+              { midi: 61, x: 74, note: 'C♯ / D♭', solfege: 'Di / Ra', desc: L('Half step higher than C (C♯) or lower than D (D♭).', 'Setengah nada lebih tinggi dari C (C♯) atau lebih rendah dari D (D♭).', 'Medio tono arriba de Do (Do♯) o abajo de Re (Re♭).') },
+              { midi: 63, x: 164, note: 'D♯ / E♭', solfege: 'Ri / Me', desc: L('Half step higher than D (D♯) or lower than E (E♭).', 'Setengah nada lebih tinggi dari D (D♯) atau lebih rendah dari E (E♭).', 'Medio tono arriba de Re (Re♯) o abajo de Mi (Mi♭).') },
+              { midi: 66, x: 344, note: 'F♯ / G♭', solfege: 'Fi / Se', desc: L('Half step higher than F (F♯) or lower than G (G♭).', 'Setengah nada lebih tinggi dari F (F♯) atau lebih rendah dari G (G♭).', 'Medio tono arriba de Fa (Fa♯) o abajo de Sol (Sol♭).') },
+              { midi: 68, x: 434, note: 'G♯ / A♭', solfege: 'Si / Le', desc: L('Half step higher than G (G♯) or lower than A (A♭).', 'Setengah nada lebih tinggi dari G (G♯) atau lebih rendah dari A (A♭).', 'Medio tono arriba de Sol (Sol♯) o abajo de La (La♭).') },
+              { midi: 70, x: 524, note: 'A♯ / B♭', solfege: 'Li / Te', desc: L('Half step higher than A (A♯) or lower than B (B♭).', 'Setengah nada lebih tinggi dari A (A♯) atau lebih rendah dari B (B♭).', 'Medio tono arriba de La (La♯) o abajo de Si (Si♭).') },
+            ];
+            const activeKeyInfo =
+              WHITE_KEYS.find((k) => k.midi === beginnerActiveMidi) ||
+              BLACK_KEYS.find((k) => k.midi === beginnerActiveMidi) ||
+              WHITE_KEYS[0];
+
+            return (
+              <article className="space-y-8 animate-fadeIn max-w-5xl mx-auto">
+                {/* Welcoming Header */}
+                <div className="border-b border-slate-800 pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <span className="text-xs md:text-sm font-mono font-bold text-emerald-400 uppercase tracking-widest">
+                        {L('MODULE 00 • PURE BEGINNER START GUIDE', 'MODUL 00 • PANDUAN PEMULA TOTAL (MULAI DARI NOL)', 'MÓDULO 00 • GUÍA DESDE CERO')}
+                      </span>
+                      <span className="text-xs font-mono px-3 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        {L('ZERO EXPERIENCE NEEDED', 'TANPA PENGALAMAN SEBELUMNYA', 'SIN EXPERIENCIA PREVIA')}
+                      </span>
+                    </div>
+                    <h2 className="text-xl md:text-2xl font-black text-white tracking-tight">
+                      {L(
+                        'Never Touched a Piano Before? Learn the Basics in 5 Minutes',
+                        'Belum Pernah Main Piano Sama Sekali? Pahami Dasarnya dalam 5 Menit',
+                        '¿Nunca Tocaste un Piano? Aprende lo Esencial en 5 Minutos',
+                      )}
+                    </h2>
+                    <p className="text-sm md:text-[15px] text-slate-200 mt-3 leading-relaxed max-w-4xl">
+                      {L(
+                        'You do NOT need to read sheet music or know music theory to start. In this guide, you will learn how to find any note in 2 seconds, number your fingers, play your first chord and melody, and start practicing in Octavia comfortably.',
+                        'Kamu TIDAK perlu bisa baca not balok atau hafal teori musik untuk mulai. Di halaman ini, kamu akan belajar cara mencari nada dalam 2 detik, nomor jari 1–5, memainkan akor dan melodi pertamamu, serta cara latihan paling nyaman di Octavia.',
+                        'NO necesitas saber leer partituras ni teoría musical para empezar. Aquí aprenderás a ubicar cualquier nota en 2 segundos, numerar tus dedos, tocar tu primer acorde y melodía, y practicar en Octavia paso a paso.',
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onLaunchCustomExercise) {
+                        onLaunchCustomExercise('C', 'major', 'Major Scale (Ionian)');
+                      } else {
+                        handleSelectChapter('exercises');
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs md:text-sm font-black transition-all flex items-center gap-2 flex-shrink-0 shadow-md active:scale-95 cursor-pointer"
+                  >
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                    <span>{L('Try Easy C-Major Practice', 'Coba Latihan C Mayor Pemula', 'Probar Práctica Fácil en Do')}</span>
+                  </button>
+                </div>
+
+                {/* STEP 1: INTERACTIVE 1-OCTAVE PIANO */}
+                <section className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 md:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-mono font-bold text-cyan-400 uppercase tracking-widest">
+                        {L('STEP 1 • THE SECRET PATTERN OF THE KEYBOARD', 'LANGKAH 1 • RAHASIA POLA TUTS PIANO', 'PASO 1 • EL PATRÓN SECRETO DEL TECLADO')}
+                      </span>
+                      <h3 className="text-lg font-black text-white mt-0.5">
+                        {L('Tap Any Key Below to Hear It — Spot the 2 & 3 Black Keys!', 'Klik Tuts di Bawah untuk Mendengar Suaranya — Lihat Pola 2 & 3 Hitam!', 'Toca Cualquier Tecla para Escucharla — ¡Mira el Patrón de 2 y 3 Negras!')}
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => playBeginnerSequence('scale', [60, 62, 64, 65, 67, 69, 71, 72].map((m, i) => ({ midi: m, delayMs: i * 320, durSec: 0.6 })))}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${beginnerDemoActive === 'scale' ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700'}`}
+                      >
+                        {L('Play Do–Re–Mi–Fa–Sol–La–Si–Do', 'Bunyikan Do–Re–Mi–Fa–Sol–La–Si–Do', 'Tocar Do–Re–Mi–Fa–Sol–La–Si–Do')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playBeginnerSequence('chord', [{ midi: 60, delayMs: 0, durSec: 1.5 }, { midi: 64, delayMs: 40, durSec: 1.5 }, { midi: 67, delayMs: 80, durSec: 1.5 }])}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${beginnerDemoActive === 'chord' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border-slate-700'}`}
+                      >
+                        {L('Play C Major Chord (C–E–G)', 'Bunyikan Akor C Mayor (C–E–G)', 'Tocar Acorde Do Mayor (Do–Mi–Sol)')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    {L(
+                      'A piano looks huge, but it only has 7 white note names (C, D, E, F, G, A, B) that repeat over and over. To never get lost, look at the black keys — they are ALWAYS grouped in 2s and 3s. The white key immediately to the left of the 2 black keys is ALWAYS C (Do). The white key immediately to the left of the 3 black keys is ALWAYS F (Fa).',
+                      'Piano terlihat punya banyak tuts, padahal hanya ada 7 nama nada putih (C, D, E, F, G, A, B / Do–Re–Mi–Fa–Sol–La–Si) yang diulang-ulang! Supaya tidak pernah bingung, lihat tuts hitamnya: polanya SELALU bergantian 2 tuts hitam dan 3 tuts hitam. Tuts putih tepat di sebelah kiri 2 tuts hitam SELALU nada C (Do). Tuts putih tepat di sebelah kiri 3 tuts hitam SELALU nada F (Fa).',
+                      'El piano parece enorme, pero solo tiene 7 notas blancas (Do, Re, Mi, Fa, Sol, La, Si) que se repiten. Mira las teclas negras: siempre vienen en grupos de 2 y de 3. La tecla blanca justo a la izquierda de 2 negras es SIEMPRE Do (C), y la que está a la izquierda de 3 negras es SIEMPRE Fa (F).',
+                    )}
+                  </p>
+
+                  {/* Interactive 1-Octave SVG Piano */}
+                  <div className="w-full overflow-x-auto pb-1">
+                    <svg viewBox="0 0 760 250" className="w-full min-w-[620px] h-auto select-none">
+                      <rect x="0" y="0" width="760" height="250" rx="12" fill="#0b1120" stroke="#1e293b" strokeWidth="1.5" />
+                      {/* Group 2 Black Keys Bracket */}
+                      <rect x="70" y="10" width="150" height="24" rx="6" fill="#083344" stroke="#22d3ee" strokeWidth="1" />
+                      <text x="145" y="26" textAnchor="middle" fill="#67e8f9" fontSize="11" fontWeight="700">
+                        {L('GROUP OF 2 → Left is C', 'GRUP 2 HITAM → Kiri = C', 'GRUPO DE 2 → Izq. = Do')}
+                      </text>
+                      {/* Group 3 Black Keys Bracket */}
+                      <rect x="340" y="10" width="240" height="24" rx="6" fill="#3b1d5e" stroke="#c084fc" strokeWidth="1" />
+                      <text x="460" y="26" textAnchor="middle" fill="#e9d5ff" fontSize="11" fontWeight="700">
+                        {L('GROUP OF 3 → Left is F', 'GRUP 3 HITAM → Kiri = F', 'GRUPO DE 3 → Izq. = Fa')}
+                      </text>
+
+                      {/* White Keys */}
+                      {WHITE_KEYS.map((k, i) => {
+                        const x = 20 + i * 90;
+                        const isActive = beginnerActiveMidi === k.midi;
+                        return (
+                          <g key={k.midi} onClick={() => playBeginnerKey(k.midi)} className="cursor-pointer">
+                            <rect
+                              x={x}
+                              y={44}
+                              width={86}
+                              height={188}
+                              rx={8}
+                              fill={isActive ? '#38bdf8' : '#f8fafc'}
+                              stroke={isActive ? '#0284c7' : '#94a3b8'}
+                              strokeWidth={isActive ? '2.5' : '1.5'}
+                            />
+                            <text x={x + 43} y={194} textAnchor="middle" fill={isActive ? '#0f172a' : '#0f172a'} fontSize="18" fontWeight="900">
+                              {k.note.replace(/\d/, '')}
+                            </text>
+                            <text x={x + 43} y={215} textAnchor="middle" fill={isActive ? '#082f49' : '#475569'} fontSize="12" fontWeight="700">
+                              {k.solfege}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Black Keys */}
+                      {BLACK_KEYS.map((k) => {
+                        const isActive = beginnerActiveMidi === k.midi;
+                        return (
+                          <g key={k.midi} onClick={() => playBeginnerKey(k.midi)} className="cursor-pointer">
+                            <rect
+                              x={k.x}
+                              y={44}
+                              width={56}
+                              height={112}
+                              rx={6}
+                              fill={isActive ? '#fbbf24' : '#0f172a'}
+                              stroke={isActive ? '#fef08a' : '#334155'}
+                              strokeWidth="2"
+                            />
+                            <text x={k.x + 28} y={136} textAnchor="middle" fill={isActive ? '#0f172a' : '#e2e8f0'} fontSize="10.5" fontWeight="800">
+                              {k.note.split(' ')[0]}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+
+                  {/* Active Key Info Strip */}
+                  <div className="rounded-xl bg-slate-950/90 border border-cyan-500/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <span className="px-3 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 font-mono font-black text-sm border border-cyan-500/30">
+                        {activeKeyInfo.note} ({activeKeyInfo.solfege})
+                      </span>
+                      <span className="text-xs md:text-sm text-slate-200">{activeKeyInfo.desc}</span>
+                    </div>
+                  </div>
+                </section>
+
+                {/* STEP 2: FINGER NUMBERS 1-5 & HAND POSTURE */}
+                <section className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 md:p-6 space-y-4">
+                  <div>
+                    <span className="text-[11px] font-mono font-bold text-amber-400 uppercase tracking-widest">
+                      {L('STEP 2 • FINGER NUMBERS (1 TO 5) & HAND SHAPE', 'LANGKAH 2 • NOMOR JARI (1–5) & BENTUK TANGAN', 'PASO 2 • NÚMEROS DE DEDOS (1–5) Y POSTURA')}
+                    </span>
+                    <h3 className="text-lg font-black text-white mt-0.5">
+                      {L('Your Thumbs Are Always #1 — Pinkies Are Always #5', 'Jempol Selalu Nomor 1 — Kelingking Selalu Nomor 5', 'Tus Pulgares Son Siempre el 1 — Los Meñiques Son el 5')}
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
+                      <svg viewBox="0 0 420 155" className="w-full h-auto select-none">
+                        <text x="105" y="20" textAnchor="middle" fill="#a78bfa" fontSize="12" fontWeight="800">{L('LEFT HAND (LH)', 'TANGAN KIRI', 'MANO IZQUIERDA')}</text>
+                        <text x="315" y="20" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="800">{L('RIGHT HAND (RH)', 'TANGAN KANAN', 'MANO DERECHA')}</text>
+                        {/* Left hand 5-4-3-2-1 */}
+                        {[
+                          { x: 35, y: 68, num: '5', lbl: L('Pinky', 'Kelingking', 'Meñique') },
+                          { x: 70, y: 48, num: '4', lbl: L('Ring', 'Manis', 'Anular') },
+                          { x: 105, y: 40, num: '3', lbl: L('Mid', 'Tengah', 'Medio') },
+                          { x: 140, y: 50, num: '2', lbl: L('Index', 'Telunjuk', 'Índice') },
+                          { x: 175, y: 82, num: '1', lbl: L('Thumb', 'Jempol', 'Pulgar') },
+                        ].map((f) => (
+                          <g key={`L${f.num}`}>
+                            <circle cx={f.x} cy={f.y} r="15" fill="#4c1d95" stroke="#a78bfa" strokeWidth="2" />
+                            <text x={f.x} y={f.y + 5} textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="900">{f.num}</text>
+                            <text x={f.x} y={132} textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontWeight="600">{f.lbl}</text>
+                          </g>
+                        ))}
+                        {/* Right hand 1-2-3-4-5 */}
+                        {[
+                          { x: 245, y: 82, num: '1', lbl: L('Thumb', 'Jempol', 'Pulgar') },
+                          { x: 280, y: 50, num: '2', lbl: L('Index', 'Telunjuk', 'Índice') },
+                          { x: 315, y: 40, num: '3', lbl: L('Mid', 'Tengah', 'Medio') },
+                          { x: 350, y: 48, num: '4', lbl: L('Ring', 'Manis', 'Anular') },
+                          { x: 385, y: 68, num: '5', lbl: L('Pinky', 'Kelingking', 'Meñique') },
+                        ].map((f) => (
+                          <g key={`R${f.num}`}>
+                            <circle cx={f.x} cy={f.y} r="15" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="2" />
+                            <text x={f.x} y={f.y + 5} textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="900">{f.num}</text>
+                            <text x={f.x} y={132} textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontWeight="600">{f.lbl}</text>
+                          </g>
+                        ))}
+                      </svg>
+                    </div>
+
+                    <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-2.5 text-sm text-slate-300">
+                      <p className="font-bold text-white">{L('3 Golden Rules for Comfortable Playing:', '3 Aturan Emas Supaya Tangan Tidak Cepat Pegal:', '3 Reglas de Oro para Tocar Cómodo:')}</p>
+                      <ul className="space-y-2 text-xs md:text-sm">
+                        <li className="flex items-start gap-2">
+                          <span className="text-emerald-400 font-black">1.</span>
+                          <span>{L('Curve your fingers gently as if holding a small soft ball — do not play with stiff flat fingers.', 'Lengkungkan jari dengan santai seperti sedang memegang bola tenis kecil — jangan menekan tuts dengan jari lurus kaku.', 'Curva los dedos suavemente como si sostuvieras una pelota pequeña, sin dejarlos planos ni rígidos.')}</span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="text-emerald-400 font-black">2.</span>
+                          <span>{L('Place your Right Hand in "C-Position": Thumb (1) on C, Index (2) on D, Middle (3) on E, Ring (4) on F, Pinky (5) on G.', 'Letakkan Tangan Kanan di "Posisi C": Jempol (1) di C, Telunjuk (2) di D, Tengah (3) di E, Manis (4) di F, Kelingking (5) di G.', 'Coloca tu mano derecha en "Posición de Do": 1 en Do, 2 en Re, 3 en Mi, 4 en Fa y 5 en Sol.')}</span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <span className="text-emerald-400 font-black">3.</span>
+                          <span>{L('Keep shoulders relaxed and wrists level with the keys. If playing on a PC keyboard, start slowly with one hand first.', 'Jaga bahu tetap rileks dan pergelangan sejajar tuts. Kalau pakai keyboard PC, mulailah pelan dengan satu tangan dulu.', 'Mantén los hombros relajados y las muñecas alineadas con las teclas.')}</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </section>
+
+                {/* STEP 3: FIRST MELODY & FIRST CHORD IN 2 MINUTES */}
+                <section className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 md:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-mono font-bold text-purple-400 uppercase tracking-widest">
+                        {L('STEP 3 • PLAY YOUR FIRST SONG & CHORD RIGHT NOW', 'LANGKAH 3 • MAINKAN MELODI & AKOR PERTAMAMU SEKARANG', 'PASO 3 • TOCA TU PRIMERA MELODÍA Y ACORDE AHORA')}
+                      </span>
+                      <h3 className="text-lg font-black text-white mt-0.5">
+                        {L('Twinkle Twinkle Little Star + C Major Chord', 'Twinkle Twinkle Little Star + Akor C Mayor', 'Estrellita Dónde Estás + Acorde de Do Mayor')}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => playBeginnerSequence('twinkle', [
+                        { midi: 60, delayMs: 0 }, { midi: 60, delayMs: 420 },
+                        { midi: 67, delayMs: 840 }, { midi: 67, delayMs: 1260 },
+                        { midi: 69, delayMs: 1680 }, { midi: 69, delayMs: 2100 },
+                        { midi: 67, delayMs: 2520, durSec: 1.2 },
+                      ])}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-2 ${beginnerDemoActive === 'twinkle' ? 'bg-purple-500 text-slate-950 border-purple-400' : 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border-purple-500/40'}`}
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                      <span>{L('Listen to First Melody Demo', 'Dengarkan Contoh Melodi Pertama', 'Escuchar Demo de Melodía')}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-2">
+                      <p className="text-xs font-mono font-bold text-purple-300 uppercase">{L('First Melody (Right Hand)', 'Melodi Pertama (Tangan Kanan)', 'Primera Melodía (Mano Derecha)')}</p>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {['C (Do)', 'C (Do)', 'G (Sol)', 'G (Sol)', 'A (La)', 'A (La)', 'G (Sol)'].map((n, idx) => (
+                          <span key={idx} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-purple-500/30 text-xs font-mono font-bold text-white">
+                            {n}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-xs text-slate-400 pt-1">
+                        {L(
+                          'Press them slowly at a steady pace (1 – 2 – 3 – 4). Notice how the keys move smoothly to the right, then step back down!',
+                          'Tekan satu per satu dengan ketukan stabil (1 – 2 – 3 – 4). Kamu bisa langsung mencobanya pada tuts interaktif di Langkah 1 di atas!',
+                          'Tócalas despacio a un pulso constante (1 – 2 – 3 – 4). ¡Puedes probarlas ahora mismo en el piano interactivo de arriba!',
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-2">
+                      <p className="text-xs font-mono font-bold text-emerald-300 uppercase">{L('First Chord — The "Skip One Key" Trick', 'Akor Pertama — Trik "Lompat 1 Tuts Putih"', 'Primer Acorde — El Truco de "Saltar una Tecla"')}</p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-xs font-mono font-black text-emerald-200">C (1)</span>
+                        <span className="text-slate-500 text-xs">+</span>
+                        <span className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-xs font-mono font-black text-emerald-200">E (3)</span>
+                        <span className="text-slate-500 text-xs">+</span>
+                        <span className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-xs font-mono font-black text-emerald-200">G (5)</span>
+                      </div>
+                      <p className="text-xs text-slate-400 pt-1">
+                        {L(
+                          'Press C, skip D, press E, skip F, press G — all 3 keys together! That rich, happy sound is a C Major Chord used in thousands of pop songs.',
+                          'Tekan C, lompati D, tekan E, lompati F, tekan G — tekan ketiganya bersamaan! Suara penuh dan ceria itulah Akor C Mayor yang dipakai di ribuan lagu pop.',
+                          'Presiona Do, salta Re, presiona Mi, salta Fa, presiona Sol — ¡las 3 a la vez! Ese es el acorde de Do Mayor.',
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+
+                {/* STEP 4: HOW TO PRACTICE IN OCTAVIA + PLAIN-LANGUAGE GLOSSARY */}
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-3">
+                    <span className="text-[11px] font-mono font-bold text-cyan-400 uppercase tracking-widest">
+                      {L('STEP 4 • BEST OCTAVIA SETTINGS FOR DAY 1', 'LANGKAH 4 • SETTING OCTAVIA TERBAIK UNTUK HARI KE-1', 'PASO 4 • MEJOR CONFIGURACIÓN EN OCTAVIA')}
+                    </span>
+                    <h3 className="text-base font-black text-white">
+                      {L('4-Step Beginner Routine (10 Min/Day)', 'Rutinitas 4 Langkah Pemula (10 Menit/Hari)', 'Rutina de 4 Pasos (10 Min/Día)')}
+                    </h3>
+                    <ol className="space-y-2.5 text-xs md:text-sm text-slate-300">
+                      <li className="flex gap-2.5"><span className="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>{L('Use Falling Notes view first — it works like a visual guide showing exactly which key to press and when.', 'Gunakan tampilan Falling Notes dulu — balok jatuh akan langsung menunjukkan tuts mana yang harus ditekan tanpa perlu baca not balok.', 'Usa primero la vista Falling Notes para ver exactamente qué tecla presionar.')}</span></li>
+                      <li className="flex gap-2.5"><span className="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>{L('Choose Lenient Practice (Wait Mode) so the song waits patiently for you to hit the right key.', 'Pilih Lenient Practice (Mode Tunggu) supaya lagu otomatis menunggu sampai kamu menekan tuts yang benar.', 'Elige Lenient Practice (Modo Espera) para que la canción espere tu nota.')}</span></li>
+                      <li className="flex gap-2.5"><span className="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>{L('Lower Tempo to 60%–75% and turn on Right Hand Only until your fingers feel comfortable.', 'Turunkan Tempo ke 60%–75% dan aktifkan Tangan Kanan Saja dulu sampai jarimu hafal alurnya.', 'Baja el Tempo al 60%–75% y practica primero solo con la mano derecha.')}</span></li>
+                      <li className="flex gap-2.5"><span className="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold text-xs flex items-center justify-center shrink-0">4</span><span>{L('Once you feel ready, explore Module 01 (Sheet Music) and Module 06 (Warm Up) step by step!', 'Jika sudah nyaman, lanjut perlahan ke Modul 01 (Notasi Balok) dan Modul 06 (Piano Warm Up)!', 'Cuando te sientas cómodo, avanza poco a poco al Módulo 01 y al Módulo 06.')}</span></li>
+                    </ol>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5 space-y-3">
+                    <span className="text-[11px] font-mono font-bold text-emerald-400 uppercase tracking-widest">
+                      {L('MINI GLOSSARY • ZERO JARGON', 'KAMUS MINI • BAHASA SEDERHANA', 'MINIGLOSARIO SIN TECNICISMOS')}
+                    </span>
+                    <h3 className="text-base font-black text-white">
+                      {L('6 Music Words You Will See Everywhere', '6 Istilah Musik yang Sering Muncul', '6 Términos Musicales Básicos')}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      {[
+                        { term: 'BPM / Tempo', def: L('Speed of the song (Beats Per Minute). 60 BPM = 1 beat per second.', 'Kecepatan lagu (Ketukan per Menit). 60 BPM = 1 ketukan tiap detik.', 'Velocidad de la canción (pulsos por minuto).') },
+                        { term: L('Octave', 'Oktaf', 'Octava'), def: L('Distance from one C to the next higher or lower C (8 white keys).', 'Jarak dari satu nada C ke nada C berikutnya (8 tuts putih).', 'Distancia de un Do al siguiente Do (8 teclas blancas).') },
+                        { term: L('Chord', 'Akor (Chord)', 'Acorde'), def: L('3 or more notes pressed together to create harmony (e.g., C–E–G).', '3 nada atau lebih ditekan bersamaan untuk mengiringi lagu (mis. C–E–G).', '3 o más notas tocadas al mismo tiempo.') },
+                        { term: '♯ Sharp / ♭ Flat', def: L('♯ = 1 key to the right (higher). ♭ = 1 key to the left (lower).', '♯ (Kres) = geser 1 tuts ke kanan. ♭ (Mol) = geser 1 tuts ke kiri.', '♯ sube medio tono a la derecha; ♭ baja medio tono a la izquierda.') },
+                        { term: L('Metronome', 'Metronom', 'Metrónomo'), def: L('Steady "tick-tock" click that helps you keep even timing.', 'Bunyi "tik-tok" stabil untuk membantu ketukanmu tidak lari.', 'Clic constante que te ayuda a mantener el ritmo parejo.') },
+                        { term: L('Bar / Measure', 'Birama (Bar)', 'Compás'), def: L('One small box of beats — usually 4 steady counts (1–2–3–4).', 'Satu kotak ketukan — biasanya berisi 4 hitungan (1–2–3–4).', 'Un bloque de pulsos, normalmente 4 tiempos (1–2–3–4).') },
+                      ].map((g) => (
+                        <div key={g.term} className="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5">
+                          <div className="font-bold text-cyan-300">{g.term}</div>
+                          <div className="text-slate-400 mt-0.5 leading-snug">{g.def}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </article>
+            );
+          })()}
+
           {/* ========================================================================= */}
           {/* CHAPTER 1: Reading Sheet Music & Grand Staff Architecture */}
           {/* ========================================================================= */}
@@ -3507,13 +3912,13 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
 
                       <rect x="388" y="122" width="372" height="58" rx="5" fill="#0f172a" stroke="#1e293b" />
                       <text x="400" y="140" fill="#a855f7" fontSize="13" fontFamily="monospace" fontWeight="bold">
-                        {isId ? '2. BACKING TRACK OFFSET (MP3/YouTube)' : isEs ? '2. BACKING TRACK OFFSET (Pista de Fondo / YouTube)' : '2. BACKING TRACK OFFSET (MP3 / YouTube Offset)'}
+                        {isId ? '2. AUDIO OFFSET (MP3/YouTube)' : isEs ? '2. AUDIO OFFSET (MP3 / YouTube)' : '2. AUDIO OFFSET (MP3 / YouTube)'}
                       </text>
                       <text x="400" y="156" fill="#cbd5e1" fontSize="11.5">
                         {isId ? 'Menyelaraskan lagu MP3/YouTube dengan jam MIDI internal' : isEs ? 'Alinea pistas externas MP3/YouTube con el reloj MIDI interno' : 'Aligns external MP3 or YouTube backing audio with the internal MIDI clock'}
                       </text>
                       <text x="400" y="169" fill="#cbd5e1" fontSize="11.5">
-                        {isId ? 'dan metronom. Atur langsung di TopBar atau BT Offset.' : isEs ? 'y el metrónomo. Ajusta en tiempo real desde la TopBar o BT Offset.' : 'and metronome click. Adjust in real-time via TopBar or BT Offset.'}
+                        {isId ? 'dan metronom. Atur langsung di TopBar atau Audio Offset.' : isEs ? 'y el metrónomo. Ajusta en tiempo real desde la TopBar o Audio Offset.' : 'and metronome click. Adjust in real-time via TopBar or Audio Offset.'}
                       </text>
                     </g>
                   </svg>
@@ -3592,7 +3997,7 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                     {
                       step: isId ? 'TAHAP 04 • 100% TEMPO' : isEs ? 'ETAPA 04 • 100% TEMPO' : 'STAGE 04 • 100% TEMPO',
                       title: isId ? 'Performa Penuh + Dinamika' : isEs ? 'Interpretación + Dinámica' : 'Full Performance + Dynamics',
-                      desc: isId ? 'Tambahkan backing track, napas frasering, dan pedal sustain pada kecepatan konser penuh.' : isEs ? 'Añade pista de fondo, respiración de fraseo y pedal de resonancia al tempo final de concierto.' : 'Add backing track, phrasing breath, and damper pedaling at target concert tempo.',
+                      desc: isId ? 'Tambahkan audio, napas frasering, dan pedal sustain pada kecepatan konser penuh.' : isEs ? 'Añade audio, respiración de fraseo y pedal de resonancia al tempo final de concierto.' : 'Add audio, phrasing breath, and damper pedaling at target concert tempo.',
                       rule: isId ? 'SYARAT: 3× Repetisi Bersih' : isEs ? 'REGLA: 3× Repeticiones Limpias' : 'PASS RULE: 3× Clean Repetitions',
                       accentBorder: 'border-t-amber-400',
                       badgeBg: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
@@ -8711,10 +9116,10 @@ export const LearnArticleView: React.FC<LearnArticleViewProps> = ({
                     <div className="text-xs text-slate-300 bg-slate-950/60 p-4 rounded-lg border border-slate-800/80 space-y-1">
                       <p>
                         {isId
-                          ? 'Gunakan pengaturan Backing Track Offset (ms) jika Anda menggabungkan instrumen piano MIDI dengan file vokal audio MP3/WAV. Jika vokal terdengar terlambat mendahului piano, naikkan offset positif (+50ms hingga +150ms) sampai ketukan drum dan not piano menyatu secara presisi!'
+                          ? 'Gunakan pengaturan Audio Offset (ms) jika Anda menggabungkan instrumen piano MIDI dengan file vokal audio MP3/WAV. Jika vokal terdengar terlambat mendahului piano, naikkan offset positif (+50ms hingga +150ms) sampai ketukan drum dan not piano menyatu secara presisi!'
                           : isEs
-                          ? 'Ajusta el parámetro Backing Track Offset (ms) si reproduces un MP3 de fondo. Aumenta o disminuye el desfase hasta que las notas MIDI coincidan exactamente con la pista de audio.'
-                          : 'Adjust the Backing Track Offset (ms) parameter when pairing MIDI notes with an external MP3 vocal track. Nudge by ±20ms increments until the downbeats align with 100% precision.'}
+                          ? 'Ajusta el parámetro Audio Offset (ms) si reproduces un MP3 de fondo. Aumenta o disminuye el desfase hasta que las notas MIDI coincidan exactamente con la pista de audio.'
+                          : 'Adjust the Audio Offset (ms) parameter when pairing MIDI notes with an external MP3 vocal track. Nudge by ±20ms increments until the downbeats align with 100% precision.'}
                       </p>
                     </div>
                   </div>

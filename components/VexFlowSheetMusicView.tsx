@@ -1620,6 +1620,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
 
         if (voices.length > 0) {
           const noteStartX = Math.max(treble.getNoteStartX(), bass ? bass.getNoteStartX() : curX);
+          treble.setNoteStartX(noteStartX);
+          if (bass) bass.setNoteStartX(noteStartX);
           // Format notes across the full available measure space so notes fit cleanly between start of stave
           // and end barline without leaving huge gaps or ever poking through the barline
           const availableVoiceWidth = Math.max(25, curW - (noteStartX - curX) - 14);
@@ -1636,7 +1638,8 @@ export const VexFlowSheetMusicView: React.FC<Props> = React.memo(({
               // 32nd / 64th runs. So: the minimum, trimmed towards what the notes physically need
               // (events x MIN_PX_PER_EVENT) but never below half of it.
               const events = Math.max(rightTickables.length, leftTickables.length, 1);
-              const need = Math.min(minW, Math.max(minW * NOTE_SQUEEZE, events * MIN_PX_PER_EVENT)) + 14 + 10;
+              const midSystemLead = isFirstInSystem ? 0 : Math.max(0, noteStartX - curX);
+              const need = Math.min(minW, Math.max(minW * NOTE_SQUEEZE, events * MIN_PX_PER_EVENT)) + midSystemLead + 14 + 10;
               const prev = measuredMinWidthRef.current.get(measure) || 0;
               if (Math.abs(need - prev) > 2) {
                 measuredMinWidthRef.current.set(measure, need);

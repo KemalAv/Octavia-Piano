@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { MidiNotePlaybackItem, KeyPosition, ActiveMidiNoteInfo, NoteLabelType, QwertyLayout, FreePlayLiveNote, PedalEvent } from '../types';
 import { PLAY_LINE_THICKNESS_PX, USER_PLAY_COLOR, VISUAL_NOTE_CAP_MS, QWERTY_MINI_KEYBOARD_MAPPING, MIRP_KEYBOARD_MAPPING, KEY_CODES_TO_DISPLAY } from '../constants';
-import { darkenHex, formatKeySignatureForDisplay, SHARP_KEYS, FLAT_KEYS, NEUTRAL_KEYS, ENHARMONIC_MAP_TO_SHARP, ENHARMONIC_MAP_TO_FLAT, getDynamicFromVelocity, getVelocityOutlineColor } from '../utils';
+import { darkenHex, formatKeySignatureForDisplay, getActiveKeySignature, SignatureEvent, SHARP_KEYS, FLAT_KEYS, NEUTRAL_KEYS, ENHARMONIC_MAP_TO_SHARP, ENHARMONIC_MAP_TO_FLAT, getDynamicFromVelocity, getVelocityOutlineColor } from '../utils';
 
 interface FallingNotesAreaProps {
   notes: MidiNotePlaybackItem[];
@@ -22,6 +22,8 @@ interface FallingNotesAreaProps {
   hitNoteColor: string;
   backgroundColor: string;
   activeKeySignature: string;
+  initialKeySignature?: string;
+  signatureEvents?: SignatureEvent[];
   activeTempoBpm: number;
   majorNoteVisualDurationMs?: number;
   visualDurationByNoteId?: ReadonlyMap<string, number>;
@@ -43,19 +45,31 @@ interface FallingNotesAreaProps {
 }
 
 // Binary search helper to find starting note index in O(log N) time
+const _noteMaxDurCache = new WeakMap<object, { len: number; maxDur: number }>();
 function findNoteStartIndex<T extends { timeMs: number; durationMs?: number }>(
   noteList: T[],
   targetMinTimeMs: number
 ): number {
+  const len = noteList.length;
+  if (len === 0) return 0;
+  let cached = _noteMaxDurCache.get(noteList);
+  if (!cached || cached.len !== len) {
+    let maxDur = 0;
+    for (let i = 0; i < len; i++) {
+      const d = noteList[i].durationMs || 0;
+      if (d > maxDur) maxDur = d;
+    }
+    cached = { len, maxDur };
+    _noteMaxDurCache.set(noteList, cached);
+  }
+  const earliestStart = targetMinTimeMs - cached.maxDur;
   let low = 0;
-  let high = noteList.length - 1;
+  let high = len - 1;
   let result = 0;
 
   while (low <= high) {
     const mid = (low + high) >> 1;
-    const note = noteList[mid];
-    const duration = note.durationMs || 0;
-    if (note.timeMs + duration >= targetMinTimeMs) {
+    if (noteList[mid].timeMs >= earliestStart) {
       result = mid;
       high = mid - 1;
     } else {
@@ -82,6 +96,8 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
   hitNoteColor,
   backgroundColor,
   activeKeySignature,
+  initialKeySignature,
+  signatureEvents,
   activeTempoBpm,
   majorNoteVisualDurationMs,
   visualDurationByNoteId,
@@ -304,12 +320,16 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
       noteMidi: number,
       notePitchClass: string,
       noteFinger?: number,
-      noteVelocity?: number
+      noteVelocity?: number,
+      noteTimeMs?: number
     ) => {
       if (noteLabelType === 'noteName') {
+        const keyCtx = (signatureEvents && signatureEvents.length > 0 && noteTimeMs !== undefined)
+          ? getActiveKeySignature(noteTimeMs, signatureEvents, initialKeySignature || activeKeySignature)
+          : (initialKeySignature || activeKeySignature);
         let displayedPitchClass = notePitchClass;
-        const isSharpContext = SHARP_KEYS.includes(activeKeySignature) || NEUTRAL_KEYS.includes(activeKeySignature);
-        const isFlatContext = FLAT_KEYS.includes(activeKeySignature);
+        const isSharpContext = SHARP_KEYS.includes(keyCtx) || NEUTRAL_KEYS.includes(keyCtx);
+        const isFlatContext = FLAT_KEYS.includes(keyCtx);
 
         if (isSharpContext) {
           const sharpEquivalent = ENHARMONIC_MAP_TO_SHARP[notePitchClass];
@@ -376,7 +396,7 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
           ctx.strokeRect(x, y, w, h);
         }
 
-        const displayedLabel = getNoteLabel(note.midi, note.pitchClass);
+        const displayedLabel = getNoteLabel(note.midi, note.pitchClass, undefined, undefined, note.startTime);
         if (displayedLabel) {
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 12px sans-serif';
@@ -439,7 +459,7 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
           ctx.strokeRect(x, y, w, h);
         }
 
-        const displayedLabel = getNoteLabel(note.midi, note.pitchClass, note.finger, note.velocity);
+        const displayedLabel = getNoteLabel(note.midi, note.pitchClass, note.finger, note.velocity, note.timeMs);
         if (displayedLabel) {
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 12px sans-serif';
@@ -562,6 +582,8 @@ export const FallingNotesArea: React.FC<FallingNotesAreaProps> = React.memo(({
     hitNoteColor,
     backgroundColor,
     activeKeySignature,
+    initialKeySignature,
+    signatureEvents,
     showOnlyMajorNotes,
     showPianoTilesBackground,
     pianoTilesOpacity,

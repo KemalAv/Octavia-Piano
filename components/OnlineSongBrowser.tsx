@@ -35,7 +35,7 @@ const getErrorMessage = (error: unknown): string => {
 };
 
 interface OnlineSongBrowserProps {
-  onSongLoaded: (file: File, onlineSongId: string, isRanked: boolean, midiLink: string | null, midiOffset: number | null, backgroundUrl?: string | null, accuracyLevel?: number | null) => Promise<void>;
+  onSongLoaded: (file: File, onlineSongId: string, isRanked: boolean, midiLink: string | null, midiOffset: number | null, backgroundUrl?: string | null, accuracyLevel?: number | null, songMetadata?: SelectedSongMetadata | null) => Promise<void>;
   isLoading: boolean;
   setLoadingState: (loading: boolean) => void;
   onGoToOnlineSong: (songId: string) => void;
@@ -94,6 +94,16 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
   // NEW: State for performance summary modal
   const [selectedPerformanceSummary, setSelectedPerformanceSummary] = useState<PerformanceSummary | null>(null);
   const [expandedDescriptions, setExpandedDescriptions] = useState<Set<string>>(() => new Set());
+  const [copiedSongId, setCopiedSongId] = useState<string | null>(null);
+  const copyIdTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyIdTimeoutRef.current !== null) {
+        window.clearTimeout(copyIdTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const toggleDescription = (songId: string) => {
     setExpandedDescriptions(prev => {
@@ -437,7 +447,25 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
       // Convert Blob to File
       const file = new File([data], song.title + '.mid', { type: data?.type || 'audio/midi' });
       const rawOffset = song.midi_offset !== null && song.midi_offset !== undefined ? Number(song.midi_offset) : null;
-      await onSongLoaded(file, song.id, song.is_ranked, song.midi_link || null, rawOffset !== null && !isNaN(rawOffset) ? rawOffset : null, song.background_url || null, song.accuracy_level || null); // Pass is_ranked status and extra metadata
+      const meta: SelectedSongMetadata = {
+        id: song.id,
+        title: song.title,
+        artist: song.artist || null,
+        arranger: song.arranger || null,
+        description: song.description || null,
+        is_ranked: song.is_ranked,
+        midi_link: song.midi_link || null,
+        difficulty_level: song.difficulty_level ?? null,
+        difficulty_name: song.difficulty_name || null,
+        performance_score: song.performance_score ?? null,
+        uploader_id: song.uploader_id || null,
+        uploader_name: song.uploader_id ? (userUsernameCache.get(song.uploader_id) || song.uploader_id.substring(0, 8)) : null,
+        created_at: song.created_at || null,
+        total_notes: song.total_notes ?? null,
+        duration_sec: song.duration_sec ?? null,
+        total_nps: song.total_nps ?? null,
+      };
+      await onSongLoaded(file, song.id, song.is_ranked, song.midi_link || null, rawOffset !== null && !isNaN(rawOffset) ? rawOffset : null, song.background_url || null, song.accuracy_level || null, meta); // Pass is_ranked status and extra metadata
     } catch (err: unknown) {
       console.error("Error downloading or processing MIDI:", err);
       alert(`Failed to load MIDI: ${getErrorMessage(err)}`);
@@ -1212,18 +1240,23 @@ const OnlineSongBrowser: React.FC<OnlineSongBrowserProps> = ({ onSongLoaded, isL
                     )}
 
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         navigator.clipboard.writeText(song.id);
-                        const btn = e.currentTarget;
-                        const oldText = btn.innerHTML;
-                        btn.innerHTML = `<span class="text-green-400 font-bold">${t.copiedBadge}</span>`;
-                        setTimeout(() => btn.innerHTML = oldText, 2000);
+                        setCopiedSongId(song.id);
+                        if (copyIdTimeoutRef.current !== null) {
+                          window.clearTimeout(copyIdTimeoutRef.current);
+                        }
+                        copyIdTimeoutRef.current = window.setTimeout(() => {
+                          setCopiedSongId(null);
+                          copyIdTimeoutRef.current = null;
+                        }, 2000);
                       }}
                       className="text-[10px] text-slate-400 hover:text-cyan-300 font-medium bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 py-1 px-2 rounded-lg transition-all"
                       title={t.copyIdTooltip}
                     >
-                      {t.copyIdTooltip}
+                      {copiedSongId === song.id ? <span className="text-green-400 font-bold">{t.copiedBadge}</span> : t.copyIdTooltip}
                     </button>
                   </div>
 

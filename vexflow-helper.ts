@@ -26,7 +26,13 @@ const OCTAVA_THRESHOLD_RATIO = 0.75;
 // Musical clef thresholds with hysteresis (avoids excessive ledger lines without flickering around Middle C)
 const CLEF_CHANGE_DEEP_BASS_MIDI = 52;   // E3 or lower (3+ ledger lines below treble staff)
 const CLEF_CHANGE_HIGH_TREBLE_MIDI = 65; // F4 or higher (2.5-3+ ledger lines above bass staff)
-const EXTREME_LEAP_SEMITONES = 15;       // Wide leap threshold for responsive clef switching
+const EXTREME_LEAP_SEMITONES = 15;       // Wide leap threshold for bar-start clef switching
+
+// Stricter mid-bar clef change thresholds (only inside 1 measure when leap, boundary, and distance from other notes are extreme)
+const MID_BAR_DEEP_BASS_MIDI = 45;        // A2 or lower (5+ ledger lines below treble staff)
+const MID_BAR_HIGH_TREBLE_MIDI = 71;      // B4 or higher (4.5+ ledger lines above bass staff)
+const MID_BAR_EXTREME_LEAP_SEMITONES = 22; // Almost 2 octaves leap from previous note in the same hand
+const MID_BAR_OTHER_NOTES_GAP_SEMITONES = 16; // Distinctly far from the rest of the notes in the measure
 
 const DURATION_MATCH_TOLERANCE = 0.01; // Reduced from 0.0625 to support up to 128th notes
 const SNAP_TOLERANCE = 0.1; // Wider tolerance for identifying potential VexFlow durations (e.g., dotted notes)
@@ -636,29 +642,56 @@ function processHandAndAccidentals(
 
     const finalVexNotes: VexFlowNoteInfo[] = [];
     let currentClef: 'treble' | 'bass' | 'percussion' = effectiveClef;
-    // Measure-level clef lookahead with hysteresis: if the whole measure sits clearly in the other clef's
-    // register, switch cleanly at the start of the measure instead of waiting for a single extreme note.
+    // Measure-level clef lookahead with hysteresis:
+    // Switch cleanly at the start of a new measure if either the whole measure OR its opening notes
+    // sit clearly in the other clef's register (e.g. a sweeping LH arpeggio starting deep in bass
+    // after the previous bar ended in treble clef).
     if (instrumentMode === 'piano' && handFragments.length > 0) {
         const mMin = Math.min(...handFragments.map(f => f.midi));
         const mMax = Math.max(...handFragments.map(f => f.midi));
         const mAvg = handFragments.reduce((s, f) => s + f.midi, 0) / handFragments.length;
+        const highTrebleCount = handFragments.filter(f => f.midi >= 64).length;
+        const lowBassCount = handFragments.filter(f => f.midi <= 55).length;
+        const highTrebleRatio = highTrebleCount / handFragments.length;
+        const lowBassRatio = lowBassCount / handFragments.length;
+
+        const barNoteEvents = finalFilteredTimelineEvents.filter(
+            (ev): ev is TimelineNoteEvent => ev.type === 'note' && Boolean(ev.notesAtTime && ev.notesAtTime.length > 0)
+        );
+        const firstEventMidis = barNoteEvents.length > 0 ? barNoteEvents[0].notesAtTime.map(n => n.midi) : handFragments.map(f => f.midi);
+        const firstMin = Math.min(...firstEventMidis);
+        const firstMax = Math.max(...firstEventMidis);
+        const openingEvents = barNoteEvents.slice(0, 2);
+        const openingMidis = openingEvents.flatMap(ev => ev.notesAtTime.map(n => n.midi));
+        const openingCount = openingEvents.length;
+        const openingMin = openingMidis.length > 0 ? Math.min(...openingMidis) : firstMin;
+        const openingMax = openingMidis.length > 0 ? Math.max(...openingMidis) : firstMax;
+
         if (hand === 'left') {
             if (currentClef === 'bass') {
-                if ((mMin >= 60 && mMax >= 65) || (mAvg >= 64 && mMin >= 57)) {
+                const wholeBarToTreble = (mMin >= 60 && mMax >= 65) || (mAvg >= 64 && mMin >= 57) || (highTrebleRatio >= 0.75 && mMax >= 67);
+                const openingToTreble = firstMin >= 67 || (openingCount >= 2 && openingMin >= 64 && openingMax >= 67);
+                if (wholeBarToTreble || openingToTreble) {
                     currentClef = 'treble';
                 }
             } else if (currentClef === 'treble') {
-                if (mMax <= 57 || (mAvg <= 56 && mMax <= 61) || (mMin <= 50 && mMax <= 60)) {
+                const wholeBarToBass = mMax <= 57 || (mAvg <= 56 && mMax <= 61) || (mMin <= 50 && mMax <= 60) || (lowBassRatio >= 0.75 && mMin <= 52);
+                const openingToBass = firstMin <= CLEF_CHANGE_DEEP_BASS_MIDI || firstMax <= 55 || (openingCount >= 2 && openingMax <= 57 && openingMin <= 55);
+                if (wholeBarToBass || openingToBass) {
                     currentClef = 'bass';
                 }
             }
         } else {
             if (currentClef === 'treble') {
-                if ((mMax <= 55 && mMin <= 50) || (mAvg <= 53 && mMax <= 59)) {
+                const wholeBarToBass = (mMax <= 55 && mMin <= 50) || (mAvg <= 53 && mMax <= 59) || (lowBassRatio >= 0.75 && mMin <= 50);
+                const openingToBass = firstMax <= 50 || (openingCount >= 2 && openingMax <= 55 && openingMin <= 52);
+                if (wholeBarToBass || openingToBass) {
                     currentClef = 'bass';
                 }
             } else if (currentClef === 'bass') {
-                if (mMin >= 60 || (mAvg >= 62 && mMin >= 57) || (mMax >= 67 && mMin >= 58)) {
+                const wholeBarToTreble = mMin >= 60 || (mAvg >= 62 && mMin >= 57) || (mMax >= 67 && mMin >= 58) || (highTrebleRatio >= 0.75 && mMax >= 67);
+                const openingToTreble = (firstMax >= CLEF_CHANGE_HIGH_TREBLE_MIDI && firstMin >= 55) || firstMax >= 69 || firstMin >= 62 || (openingCount >= 2 && openingMin >= 60 && openingMax >= 64);
+                if (wholeBarToTreble || openingToTreble) {
                     currentClef = 'treble';
                 }
             }
@@ -787,29 +820,71 @@ function processHandAndAccidentals(
                 const accidentalsForStaveNote: { index: number; type: string }[] = [];
                 const noteHeadsForStaveNote: string[] = [];
 
-                // Per-beat calculation for Clef and 8va/8vb (HANYA untuk kasus ekstrem, misal not sebelahan jaraknya jauh / terpaksa saja):
+                // Clef calculation:
+                // - Bar start (lastMidiInHand === null): already guided by measure-level lookahead above.
+                // - Mid-bar (lastMidiInHand !== null): ONLY switch inside a single measure when pitch boundary,
+                //   leap from the previous note, AND distance from the other notes in the bar are all extreme.
                 const currentMinMidi = notesAtTime.length > 0 ? Math.min(...notesAtTime.map(n => n.midi)) : 60;
                 const currentMaxMidi = notesAtTime.length > 0 ? Math.max(...notesAtTime.map(n => n.midi)) : 60;
-                const leapDist = lastMidiInHand !== null ? Math.abs(currentMinMidi - lastMidiInHand) : 0;
+                const currentCenterMidi = (currentMinMidi + currentMaxMidi) / 2;
+                const leapDist = lastMidiInHand !== null ? Math.abs(currentCenterMidi - lastMidiInHand) : 0;
 
-                if (instrumentMode === 'piano') {
+                if (instrumentMode === 'piano' && lastMidiInHand !== null) {
+                    const currentIds = new Set(notesAtTime.map(n => n.fragmentId));
+                    const otherNotes = handFragments.filter(f => !currentIds.has(f.fragmentId));
+                    const otherAvgMidi = otherNotes.length > 0
+                        ? otherNotes.reduce((s, f) => s + f.midi, 0) / otherNotes.length
+                        : lastMidiInHand;
+                    const distFromOtherNotes = Math.abs(currentCenterMidi - otherAvgMidi);
+                    const hasExtremeLeapAndGap = leapDist >= MID_BAR_EXTREME_LEAP_SEMITONES
+                        && distFromOtherNotes >= MID_BAR_OTHER_NOTES_GAP_SEMITONES;
+
+                    // Sustained/consistent run lookahead inside the current bar:
+                    // if 2+ consecutive remaining note events sit clearly in the other clef's register,
+                    // switch cleanly right where the run starts so notes don't stack 4-5+ ledger lines.
+                    const remainingNoteEvents = finalFilteredTimelineEvents
+                        .slice(eventIndex)
+                        .filter((ev): ev is Extract<TimelineEvent, { type: 'note' }> => ev.type === 'note' && Boolean(ev.notesAtTime && ev.notesAtTime.length > 0));
+                    const remMinMidis = remainingNoteEvents.map(ev => Math.min(...ev.notesAtTime.map(n => n.midi)));
+                    const remMaxMidis = remainingNoteEvents.map(ev => Math.max(...ev.notesAtTime.map(n => n.midi)));
+                    const sustainedToTreble = remainingNoteEvents.length >= 2
+                        && remMinMidis.every(m => m >= 64)
+                        && remMaxMidis.some(m => m >= 67);
+                    const sustainedToBass = remainingNoteEvents.length >= 2
+                        && remMaxMidis.every(m => m <= 55)
+                        && remMinMidis.some(m => m <= 52);
+                    const localRunToTreble = remainingNoteEvents.length >= 2
+                        && remMinMidis.slice(0, 2).every(m => m >= 64)
+                        && remMaxMidis.slice(0, 2).some(m => m >= 67);
+                    const localRunToBass = remainingNoteEvents.length >= 2
+                        && remMaxMidis.slice(0, 2).every(m => m <= 55)
+                        && remMinMidis.slice(0, 2).some(m => m <= 52);
+
                     if (hand === 'right') {
                         if (currentClef === 'treble') {
-                            if (currentMaxMidi <= CLEF_CHANGE_DEEP_BASS_MIDI || (currentMaxMidi <= 55 && currentMinMidi <= 47) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi <= 55)) {
+                            const ultraDeepBoundary = currentMaxMidi <= MID_BAR_DEEP_BASS_MIDI
+                                || (currentMaxMidi <= 48 && currentMinMidi <= 40);
+                            if ((ultraDeepBoundary && hasExtremeLeapAndGap) || sustainedToBass) {
                                 currentClef = 'bass';
                             }
                         } else if (currentClef === 'bass') {
-                            if (currentMinMidi >= 62 || (currentMaxMidi >= 67 && currentMinMidi >= 59) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi >= 60)) {
+                            const backToTrebleBoundary = currentMinMidi >= 67;
+                            const extremeAboveBass = currentMaxMidi >= MID_BAR_HIGH_TREBLE_MIDI && currentMinMidi >= 60;
+                            if ((backToTrebleBoundary && hasExtremeLeapAndGap) || sustainedToTreble || localRunToTreble || extremeAboveBass) {
                                 currentClef = 'treble';
                             }
                         }
                     } else {
                         if (currentClef === 'bass') {
-                            if (currentMinMidi >= CLEF_CHANGE_HIGH_TREBLE_MIDI || (currentMinMidi >= 60 && currentMaxMidi >= 69) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMinMidi >= 64)) {
+                            const ultraHighBoundary = currentMinMidi >= MID_BAR_HIGH_TREBLE_MIDI
+                                || (currentMinMidi >= 68 && currentMaxMidi >= 76);
+                            if ((ultraHighBoundary && hasExtremeLeapAndGap) || sustainedToTreble) {
                                 currentClef = 'treble';
                             }
                         } else if (currentClef === 'treble') {
-                            if (currentMaxMidi <= 55 || (currentMinMidi <= 50 && currentMaxMidi <= 60) || (leapDist >= EXTREME_LEAP_SEMITONES && currentMaxMidi <= 57)) {
+                            const backToBassBoundary = currentMaxMidi <= 50;
+                            const extremeBelowTreble = currentMinMidi <= MID_BAR_DEEP_BASS_MIDI && currentMaxMidi <= 55;
+                            if ((backToBassBoundary && hasExtremeLeapAndGap) || sustainedToBass || localRunToBass || extremeBelowTreble) {
                                 currentClef = 'bass';
                             }
                         }
@@ -820,7 +895,7 @@ function processHandAndAccidentals(
                 // 8va / 8vb berubah per bar (bukan per beat), menggunakan status bar-level is8vaActive / is8vbActive:
                 const note8va = instrumentMode === 'piano' && hand === 'right' && is8vaActive;
                 const note8vb = instrumentMode === 'piano' && hand === 'left' && is8vbActive;
-                lastMidiInHand = currentMinMidi;
+                lastMidiInHand = currentCenterMidi;
 
                 notesAtTime.forEach((note, chordNoteIndex) => {
                     if (instrumentMode === 'drum') {

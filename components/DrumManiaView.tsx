@@ -49,26 +49,38 @@ interface DrumManiaViewProps {
 }
 
 // Binary search helper to find starting note index in O(log N) time
+const _noteMaxDurCache = new WeakMap<object, { len: number; maxDur: number }>();
 function findNoteStartIndex<T extends { timeMs: number; durationMs?: number }>(
-    noteList: T[],
-    targetMinTimeMs: number
+  noteList: T[],
+  targetMinTimeMs: number
 ): number {
-    let low = 0;
-    let high = noteList.length - 1;
-    let result = 0;
-
-    while (low <= high) {
-        const mid = (low + high) >> 1;
-        const note = noteList[mid];
-        const duration = note.durationMs || 0;
-        if (note.timeMs + duration >= targetMinTimeMs) {
-            result = mid;
-            high = mid - 1;
-        } else {
-            low = mid + 1;
-        }
+  const len = noteList.length;
+  if (len === 0) return 0;
+  let cached = _noteMaxDurCache.get(noteList);
+  if (!cached || cached.len !== len) {
+    let maxDur = 0;
+    for (let i = 0; i < len; i++) {
+      const d = noteList[i].durationMs || 0;
+      if (d > maxDur) maxDur = d;
     }
-    return result;
+    cached = { len, maxDur };
+    _noteMaxDurCache.set(noteList, cached);
+  }
+  const earliestStart = targetMinTimeMs - cached.maxDur;
+  let low = 0;
+  let high = len - 1;
+  let result = 0;
+
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (noteList[mid].timeMs >= earliestStart) {
+      result = mid;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return result;
 }
 
 export const DrumManiaView: React.FC<DrumManiaViewProps> = React.memo(({

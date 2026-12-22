@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
-import { ExtendedResult, WaitMode, GameSettings, PracticeHand, AppLanguage, ViewMode, NoteLabelType } from '../types';
+import { ExtendedResult, WaitMode, GameSettings, PracticeHand, AppLanguage, ViewMode, NoteLabelType, SelectedSongMetadata } from '../types';
 import DifficultyAnalysis from './DifficultyAnalysis';
 import { normalizeYoutubeUrl } from '../utils';
 import { translations } from '../translations';
@@ -16,10 +16,12 @@ interface ModeSelectionProps {
     analysisResult: ExtendedResult | null;
     analysisResultForPreview: ExtendedResult | null;
     fileName: string | null;
+    songMetadata?: SelectedSongMetadata | null;
     initialTempoBpm: number | null;
     initialPlaybackTempoMultiplier: number;
     onPlaybackTempoMultiplierChange: (multiplier: number) => void;
     backingTrackFile: File | null;
+    backingTrackBlobUrl?: string | null;
     onBackingTrackFileChange: (file: File | null) => void;
     backingTrackOffset: number;
     onBackingTrackOffsetChange: (offset: number) => void;
@@ -50,10 +52,12 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
     analysisResult,
     analysisResultForPreview,
     fileName,
+    songMetadata = null,
     initialTempoBpm,
     initialPlaybackTempoMultiplier,
     onPlaybackTempoMultiplierChange,
     backingTrackFile,
+    backingTrackBlobUrl = null,
     onBackingTrackFileChange,
     backingTrackOffset,
     onBackingTrackOffsetChange,
@@ -89,17 +93,15 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
     const [isHpEnabled, setIsHpEnabled] = useState(true);
     const [backingType, setBackingType] = useState<BackingType>('none');
     const mp3InputRef = useRef<HTMLInputElement>(null);
-    const backingTrackBlobUrl = useMemo(() => {
-        if (!backingTrackFile) return null;
-        return URL.createObjectURL(backingTrackFile);
-    }, [backingTrackFile]);
+    const [isIdCopied, setIsIdCopied] = useState(false);
+    const copyIdTimeoutRef = useRef<number | null>(null);
     useEffect(() => {
         return () => {
-            if (backingTrackBlobUrl) {
-                URL.revokeObjectURL(backingTrackBlobUrl);
+            if (copyIdTimeoutRef.current !== null) {
+                window.clearTimeout(copyIdTimeoutRef.current);
             }
         };
-    }, [backingTrackBlobUrl]);
+    }, []);
 
     useEffect(() => {
         if (backingTrackFile) {
@@ -283,11 +285,113 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                    {analysisResultForPreview && (
+                    {analysisResultForPreview && !songMetadata && (
                         <DifficultyAnalysis analysisResult={analysisResultForPreview} appLanguage={appLanguage} />
                     )}
                 </div>
             </header>
+
+            {songMetadata && (
+                <div className="max-w-7xl w-full mx-auto mt-3 flex-shrink-0">
+                    <div className="bg-slate-900/80 border border-slate-700/70 rounded-2xl p-3.5 md:p-4 flex flex-col gap-2 shadow-lg">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <h3 className="text-base md:text-lg font-black text-white truncate max-w-[320px] md:max-w-md" title={songMetadata.title}>
+                                    {songMetadata.title}
+                                </h3>
+                                {songMetadata.is_ranked && (
+                                    <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
+                                        <span>{t.rankedTag}</span>
+                                    </span>
+                                )}
+                                {songMetadata.midi_link && (
+                                    <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 flex items-center gap-1">
+                                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+                                        <span>{t.backingTag}</span>
+                                    </span>
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigator.clipboard.writeText(songMetadata.id);
+                                    setIsIdCopied(true);
+                                    if (copyIdTimeoutRef.current !== null) {
+                                        window.clearTimeout(copyIdTimeoutRef.current);
+                                    }
+                                    copyIdTimeoutRef.current = window.setTimeout(() => {
+                                        setIsIdCopied(false);
+                                        copyIdTimeoutRef.current = null;
+                                    }, 2000);
+                                }}
+                                className="text-[10px] text-slate-400 hover:text-cyan-300 font-medium bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 py-1 px-2.5 rounded-lg transition-all"
+                                title={t.copyIdTooltip}
+                            >
+                                {isIdCopied ? <span className="text-green-400 font-bold">{t.copiedBadge}</span> : t.copyIdTooltip}
+                            </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+                            <span className="font-semibold text-slate-200">{songMetadata.artist || 'Unknown Artist'}</span>
+                            {songMetadata.arranger && (
+                                <>
+                                    <span className="text-slate-600">•</span>
+                                    <span>Arr. {songMetadata.arranger}</span>
+                                </>
+                            )}
+                            {songMetadata.uploader_name && (
+                                <>
+                                    <span className="text-slate-600">•</span>
+                                    <span className="text-[11px] text-slate-400">
+                                        {t.uploadedBy} {songMetadata.uploader_name}
+                                        {songMetadata.created_at ? ` • ${new Date(songMetadata.created_at).toLocaleDateString('en-US')}` : ''}
+                                    </span>
+                                </>
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            {analysisResultForPreview ? (
+                                <DifficultyAnalysis analysisResult={analysisResultForPreview} appLanguage={appLanguage} />
+                            ) : (songMetadata.difficulty_level != null && songMetadata.performance_score != null) ? (
+                                <DifficultyAnalysis
+                                    analysisResult={{
+                                        difficultyLevel: songMetadata.difficulty_level,
+                                        performanceScore: songMetadata.performance_score,
+                                        parameters: {
+                                            starLevel: Math.round(songMetadata.difficulty_level),
+                                            density: 0, intervalComplexity: 0, physicalEffort: 0,
+                                            chordMobility: 0, arpeggioVirtuosity: 0, arpeggioRepetition: 0,
+                                            totalNps: songMetadata.total_nps || 0, polyphony: 0,
+                                            chordNps: 0, patternRepPenalty: 0, trillRatio: 0,
+                                        },
+                                        meta: {
+                                            durationSec: songMetadata.duration_sec || 0,
+                                            totalNotes: songMetadata.total_notes || 0,
+                                            highestNote: 0, lowestNote: 0,
+                                            avgGapMs: 0, gapVariance: 0, irregularityIndex: 0,
+                                        },
+                                    }}
+                                    isInteractive={false}
+                                    appLanguage={appLanguage}
+                                />
+                            ) : null}
+                            {songMetadata.difficulty_name && (
+                                <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                                    {songMetadata.difficulty_name}
+                                </span>
+                            )}
+                            {songMetadata.description && (
+                                <span className="text-[11px] text-slate-300 italic truncate max-w-full md:max-w-lg" title={songMetadata.description}>
+                                    {songMetadata.description}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Main Scrollable Configuration Area */}
             <main className="max-w-7xl w-full mx-auto flex-grow overflow-y-auto custom-scrollbar my-4 pr-1 space-y-6 pb-24">
@@ -862,7 +966,7 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                         <svg className="w-4 h-4 text-cyan-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                             <polygon points="5 3 19 12 5 21 5 3"/>
                                         </svg>
-                                        <span>BT Offset</span>
+                                        <span>Audio Offset</span>
                                     </button>
                                 </div>
 
@@ -905,13 +1009,13 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                         <div className="flex items-start gap-2">
                                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mt-1.5 shrink-0" />
                                             <div>
-                                                <strong className="text-emerald-300">3. {t.mp3AudioOffset || "Backing Track Offset"}:</strong>{" "}
+                                                <strong className="text-emerald-300">3. {t.mp3AudioOffset || "Audio Offset"}:</strong>{" "}
                                                 <span className="text-slate-400">
                                                     {appLanguage === 'id'
-                                                        ? "Sinkronisasi ketukan lagu backing track MP3 atau streaming YouTube."
+                                                        ? "Sinkronisasi ketukan audio MP3 atau streaming YouTube."
                                                         : appLanguage === 'es'
-                                                            ? "Sincroniza la pista de fondo MP3 o audio de YouTube con las notas."
-                                                            : "Aligns external MP3 backing tracks or YouTube audio streams."}
+                                                            ? "Sincroniza el audio MP3 o de YouTube con las notas."
+                                                            : "Aligns external MP3 audio or YouTube audio streams."}
                                                 </span>
                                             </div>
                                         </div>
@@ -922,10 +1026,10 @@ const ModeSelection: React.FC<ModeSelectionProps> = memo(({
                                         </svg>
                                         <span>
                                             {appLanguage === 'id'
-                                                ? "Untuk mengatur nilai milidetik (ms) masing-masing offset, silakan ke menu Pengaturan atau gunakan BT Offset."
+                                                ? "Untuk mengatur nilai milidetik (ms) masing-masing offset, silakan ke menu Pengaturan atau gunakan Audio Offset."
                                                 : appLanguage === 'es'
-                                                    ? "Para configurar los valores en milisegundos (ms), ve a Ajustes o usa BT Offset."
-                                                    : "To adjust millisecond (ms) values for each offset, open Settings or calibrate via BT Offset."}
+                                                    ? "Para configurar los valores en milisegundos (ms), ve a Ajustes o usa Audio Offset."
+                                                    : "To adjust millisecond (ms) values for each offset, open Settings or calibrate via Audio Offset."}
                                         </span>
                                     </div>
                                 </div>

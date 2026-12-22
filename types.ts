@@ -698,3 +698,23 @@ export interface PedalEvent {
   timeMs: number;
   down: boolean;
 }
+
+
+export interface SelectedSongMetadata {
+  id: string;
+  title: string;
+  artist?: string | null;
+  arranger?: string | null;
+  description?: string | null;
+  is_ranked?: boolean | null;
+  midi_link?: string | null;
+  difficulty_level?: number | null;
+  difficulty_name?: string | null;
+  performance_score?: number | null;
+  uploader_id?: string | null;
+  uploader_name?: string | null;
+  created_at?: string | null;
+  total_notes?: number | null;
+  duration_sec?: number | null;
+  total_nps?: number | null;
+}
